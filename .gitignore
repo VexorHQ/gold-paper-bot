@@ -6,3 +6,7 @@ market.json
 state.json
 exness.json
 dashboard.json
+.adapter.log
+.timing.log
+.last_pull
+.last_publish
