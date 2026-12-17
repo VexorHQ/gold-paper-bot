@@ -173,8 +173,12 @@ def write_status(c, result):
         if leverage and fx:
             margin = sum(pos.volume * pos.contract_size * pos.price_current
                          * fx / leverage for pos in positions)
-        free_margin = acc.equity - margin
-        margin_level = (acc.equity / margin * 100) if margin > 0 else 0.0
+        # Consistent snapshot: server acc.equity/profit can lag the
+        # positions list; equity must equal balance + floating.
+        floating = sum(p.profit for p in positions)
+        equity = acc.account.balance + acc.account.credit + floating
+        free_margin = equity - margin
+        margin_level = (equity / margin * 100) if margin > 0 else 0.0
         deals = []
         try:
             hist = c.get_history()
@@ -197,8 +201,8 @@ def write_status(c, result):
             "symbol": SYMBOL,
             "balance": acc.account.balance,
             "credit": acc.account.credit,
-            "equity": acc.equity,
-            "profit": acc.profit,
+            "equity": round(equity,2),
+            "profit": round(floating,2),
             "margin": round(margin, 2),
             "free_margin": round(free_margin, 2),
             "margin_level": round(margin_level, 2),
