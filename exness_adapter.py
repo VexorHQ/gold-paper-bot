@@ -24,6 +24,7 @@ LOGIN = os.environ.get("MT5_LOGIN", "")
 SYMBOL = os.environ.get("MT5_SYMBOL", "XAUUSDm")
 SESSION = os.path.join(HERE, ".exness-session.json")
 STATE = os.path.join(HERE, "state.json")
+EXNESS_STATUS = os.path.join(HERE, "exness.json")
 RISK_PCT = 0.005
 
 
@@ -104,6 +105,41 @@ def lots_for(c, equity, dist):
     return round(lots, 2), budget
 
 
+def write_status(c, result):
+    """Publish-safe demo status for dashboard. Never credentials/tokens."""
+    try:
+        acc = c.get_account_summary()
+        positions = c.get_positions()
+        status = {
+            "connected": True,
+            "server": SERVER,
+            "symbol": SYMBOL,
+            "balance": acc.account.balance,
+            "equity": acc.equity,
+            "free_margin": acc.free_margin,
+            "currency": acc.account.currency,
+            "positions": len(positions),
+            "last_sync": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "mode": result.get("mode"),
+            "events": result.get("events", []),
+        }
+    except Exception as e:
+        status = {
+            "connected": False,
+            "server": SERVER,
+            "symbol": SYMBOL,
+            "last_sync": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "mode": result.get("mode"),
+            "events": result.get("events", []),
+            "error": str(e)[:200],
+        }
+    tmp = EXNESS_STATUS + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(status, f)
+    os.replace(tmp, EXNESS_STATUS)
+    return status
+
+
 def sync(c):
     if os.environ.get("EXNESS_LIVE_ORDERS") != "1":
         return {"mode": "sync-blocked", "reason": "EXNESS_LIVE_ORDERS != 1"}
@@ -155,9 +191,13 @@ def main():
     except Exception as e:
         print("init_trading:", e)
     if mode == "sync":
-        print(json.dumps(sync(c), default=str))
+        result = sync(c)
+        result["status"] = write_status(c, result)
+        print(json.dumps(result, default=str))
     else:
-        print(json.dumps({"mode": "dry", **info(c)}, default=str))
+        result = {"mode": "dry", **info(c)}
+        write_status(c, {"mode": "dry", "events": ["dry-run connected"]})
+        print(json.dumps(result, default=str))
     try:
         c.logout()
     except Exception:

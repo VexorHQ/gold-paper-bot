@@ -1,6 +1,6 @@
 <!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Gold Scalper — Paper Bot XAUUSD</title>
+<title>Gold Scalper — Paper + Demo Exness XAUUSD</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#0b0e13;color:#f2f4f7;font-variant-numeric:tabular-nums}
 .layout{display:flex;min-height:100vh}
@@ -35,9 +35,9 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <a class="on" href="#"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 4"/></svg>Dashboard</a>
 <a href="#status"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Status bot</a>
 <a href="#riwayat"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Riwayat</a>
-</nav><p class="sub" style="margin-top:20px">PAPER · XAUUSD spot<br>Tanpa uang nyata</p></aside>
+</nav><p class="sub" style="margin-top:20px">PAPER + DEMO EXNESS<br>XAUUSD · tanpa uang nyata</p></aside>
 <main>
-<div class="top"><h1>Gold Scalper <span class="badge">PAPER</span></h1><div class="sub" id="clock">— WIB</div></div>
+<div class="top"><h1>Gold Scalper <span class="badge">PAPER + DEMO EXNESS</span></h1><div class="sub" id="clock">— WIB</div></div>
 <div class="sub">Bot scalping XAUUSD · chart TradingView live · strategi EA MT5 · sesi 14.00–03.00 WIB</div>
 
 <div class="q3">
@@ -60,12 +60,20 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <div class="card"><div class="k">Tren M5 · RSI M1 · ATR</div><div class="v" id="indicators" style="font-size:16px">—</div></div>
 </div>
 
+<div class="card" id="exness" style="margin-bottom:12px"><b>Demo Exness MT5</b>
+<div class="grid" style="margin:10px 0 0">
+<div><div class="k">Status</div><div class="v" id="ex-status" style="font-size:16px">Memuat…</div></div>
+<div><div class="k">Saldo / equity demo</div><div class="v" id="ex-balance" style="font-size:16px">—</div></div>
+<div><div class="k">Posisi demo</div><div class="v" id="ex-positions" style="font-size:16px">—</div></div>
+<div><div class="k">Sync terakhir</div><div class="v" id="ex-sync" style="font-size:16px">—</div></div>
+</div><div class="sub" id="ex-event" style="margin-top:8px"></div></div>
+
 <div class="card" id="status"><b>Status sinyal — checklist entry</b>
 <ul class="check" id="checklist"><li class="sub">Memuat status bot…</li></ul></div>
 
 <div class="card" id="riwayat" style="margin-top:12px"><b>Riwayat trade</b><div id="trades" class="sub" style="margin-top:8px">Belum ada trade.</div></div>
 
-<p class="warn">PAPER trading, bukan bukti profit. Sinyal bot dari XAUUSD spot feed MT5 (biquote), spread aktual feed, risk 0,5% equity/trade, halt rugi 2%/hari, tanpa martingale/grid. Sinyal memang jarang (±29 trade/6 minggu backtest proxy lama). Jangan uang nyata sebelum backtest real-tick + demo Exness.</p>
+<p class="warn">PAPER + DEMO EXNESS, bukan uang nyata dan bukan bukti profit. Posisi paper dimirror ke demo Exness; PnL demo IDR tidak sebanding persentase paper $. Sinyal bot dari XAUUSD spot feed MT5 (biquote), spread aktual feed, risk 0,5% equity/trade, halt rugi 2%/hari, tanpa martingale/grid. Sinyal memang jarang (±29 trade/6 minggu backtest proxy lama). Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -113,5 +121,15 @@ async function state(){try{
   s.trades.slice().reverse().map(t=>'<tr><td>'+new Date(t.closed).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'})+'</td><td>'+t.side+'</td><td>'+fmt(t.entry)+'</td><td>'+fmt(t.exit)+'</td><td>'+t.reason+'</td><td class="'+(t.pnl>=0?'pos':'neg')+'">'+(t.pnl>=0?'+':'')+'$'+fmt(t.pnl)+'</td></tr>').join('')+'</table>';
  renderStatus();
 }catch(e){$('q-bot').innerHTML='<span class="bad">State gagal dimuat</span>'}}
-state();setInterval(state,30000);
+async function exness(){try{
+ const x=await(await fetch('exness.json?t='+Date.now())).json();
+ $('ex-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span> · '+x.server+' · '+x.symbol:'<span class="bad">Tidak terhubung</span> · '+x.server;
+ const cur=x.currency||'';
+ $('ex-balance').textContent=fmt(x.balance,0)+' / '+fmt(x.equity,0)+' '+cur;
+ $('ex-positions').textContent=(x.positions??'—')+' posisi';
+ if(x.last_sync){const age=Math.max(0,Math.floor((Date.now()-Date.parse(x.last_sync))/60000));
+  $('ex-sync').textContent=new Date(x.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit'})+' WIB · umur '+age+' mnt';}
+ $('ex-event').textContent=(x.events&&x.events.length)?x.events.join(' · '):'';
+}catch(e){$('ex-status').innerHTML='<span class="bad">Status Exness belum tersedia</span>'}}
+state();setInterval(state,30000);exness();setInterval(exness,30000);
 </script></body></html>
