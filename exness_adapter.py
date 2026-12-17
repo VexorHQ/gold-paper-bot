@@ -145,6 +145,27 @@ def position_detail(p):
             "time_open": p.time_open, "comment": p.comment}
 
 
+def fetch_history(c, tries=3):
+    """Deal history with retry. The FIRST get_history() after a candles
+    request in the same connection returns an empty list (verified
+    17 Dec 2026: feed -> hist 0 deals, immediate retry -> 63 deals).
+    That one bug blanked the dashboard history AND broke the sync
+    anti-resurrect check, reopening closed trades (same GS tag opened
+    2-3x, two opposite positions)."""
+    hist = None
+    for i in range(tries):
+        try:
+            hist = c.get_history()
+        except Exception:
+            hist = None
+        raw = hist[0] if isinstance(hist, tuple) else hist
+        if raw:
+            return hist
+        if i < tries - 1:
+            time.sleep(0.3)
+    return hist
+
+
 def write_status(c, result):
     """Publish-safe MT5 account truth for dashboard. Never credentials.
     Every number here is read from the Exness MT5 account itself —
@@ -202,41 +223,47 @@ def write_status(c, result):
         except Exception:
             pass
         # History is slow and rarely changes: reuse cached deals unless
-        # the position count changed (a close/open happened) or cache
-        # is older than 5 minutes.
-        cache_age = 9999
-        try:
-            cache_age = time.time() - os.path.getmtime(EXNESS_STATUS)
-        except Exception:
-            pass
+        # the position tickets changed (a close/open happened) or the
+        # deals themselves are older than 5 minutes. Age must come from
+        # deals_fetched_at, NOT the status file mtime: this file is
+        # rewritten every cycle, so mtime age never expires and an
+        # empty deals list was cached forever (dashboard history blank
+        # while MT5 had 30 closed deals, 17 Dec 2026).
+        prev_deals = prev_status.get("deals") or []
+        deals_fetched_at = prev_status.get("deals_fetched_at") or 0
+        cache_age = time.time() - deals_fetched_at if deals_fetched_at else 9999
         prev_tickets = sorted(d.get("ticket") for d in prev_status.get("positions_detail") or [])
         cur_tickets = sorted(p.ticket for p in positions)
-        if (prev_status.get("deals") is not None
+        if (prev_deals
                 and prev_status.get("positions") == len(positions)
                 and prev_tickets == cur_tickets
                 and cache_age < 300):
-            deals = prev_status.get("deals") or []
+            deals = prev_deals
             hist = None
         else:
+            hist = fetch_history(c)
+        if hist is not None:
             try:
-                hist = c.get_history()
+                raw_deals = hist[0] if isinstance(hist, tuple) else hist
+                fetched = [{"deal": d.deal, "symbol": d.symbol,
+                            "time": d.time, "action": d.action,
+                            "price": d.price, "volume": d.volume,
+                            "profit": d.profit, "sl": d.sl, "tp": d.tp,
+                            "position_id": d.position_id,
+                            "comment": d.comment}
+                           for d in raw_deals
+                           if getattr(d, "entry", "") == "OUT"]
+                fetched = sorted(fetched, key=lambda x: x["time"])[-100:]
+                # An empty/failed fetch must never wipe a good cache.
+                if fetched:
+                    deals = fetched
+                    deals_fetched_at = int(time.time())
+                else:
+                    deals = prev_deals
             except Exception:
-                hist = None
-                deals = prev_status.get("deals") or []
-        try:
-            raw_deals = [] if hist is None else (
-                hist[0] if isinstance(hist, tuple) else hist)
-            for d in raw_deals:
-                if getattr(d, "entry", "") == "OUT":
-                    deals.append({"deal": d.deal, "symbol": d.symbol,
-                                  "time": d.time, "action": d.action,
-                                  "price": d.price, "volume": d.volume,
-                                  "profit": d.profit, "sl": d.sl, "tp": d.tp,
-                                  "position_id": d.position_id,
-                                  "comment": d.comment})
-            deals = sorted(deals, key=lambda x: x["time"])[-100:]
-        except Exception:
-            deals = []
+                deals = prev_deals
+        elif not deals:
+            deals = prev_deals
         status = {
             "connected": True,
             "server": SERVER,
@@ -254,6 +281,7 @@ def write_status(c, result):
             "positions": len(positions),
             "positions_detail": pos_detail,
             "deals": deals,
+            "deals_fetched_at": deals_fetched_at,
             "tick": tick,
             "last_sync": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "sync_seq": int(time.time() * 1000),
@@ -334,6 +362,13 @@ def sync(c):
     with open(STATE) as f:
         st = json.load(f)
     paper = st.get("position")
+    # Refresh the position book from the server before deciding: the
+    # book is seeded at login and kept by push frames, which are missed
+    # while feed/bot run — a stale book makes sync open a duplicate.
+    try:
+        c.init_trading()
+    except Exception:
+        pass
     real = [p for p in c.get_positions() if getattr(p, "symbol", "") == SYMBOL]
     gs = [p for p in real if str(getattr(p, "comment", "")).startswith("GS-")]
     tag = f"GS-{int(paper['opened'])}" if paper else None
@@ -346,14 +381,16 @@ def sync(c):
         matching = [p for p in real if p.type == want
                     and abs((p.sl or 0) - round(paper["sl"], 2)) < 0.05
                     and abs((p.tp or 0) - round(paper["tp"], 2)) < 0.05]
-    stale = [p for p in gs if p not in matching]
+    # Strict one-position mirror (Junes 17 Dec 2026, "why two
+    # positions"): ANY symbol position that is not the current mirror
+    # is stale and closed — including comment-less leftovers. A GS
+    # position partially closed keeps trading with an empty comment;
+    # treating it as "manual, untouched" left a BUY hedge open while
+    # the bot opened a SELL. This is a bot demo account: one position.
+    stale = [p for p in real if p not in matching]
     if len(matching) > 1:
         stale += matching[1:]; matching = matching[:1]
     events = []
-    # A leftover GS position from an earlier paper trade is NOT "in sync":
-    # close it, otherwise the current paper position never mirrors and the
-    # dashboard (paper) disagrees with MT5. Manual (non-GS) positions are
-    # left untouched.
     stale_failed = False
     for p in stale:
         try:
@@ -369,10 +406,15 @@ def sync(c):
         # reopening it would resurrect a dead trade. Check deal history.
         closed_tag = False
         try:
-            hist = c.get_history()
-            raw = hist[0] if isinstance(hist, tuple) else hist
-            closed_tag = any(getattr(d, "comment", "") == tag
-                             and getattr(d, "entry", "") == "OUT" for d in raw)
+            hist = fetch_history(c)
+            raw = hist[0] if isinstance(hist, tuple) else (hist or [])
+            # OUT deals carry '[sl ...]'/'[tp ...]' comments, not the
+            # GS tag — match by position_id of the tagged IN deal.
+            tagged_ids = {d.position_id for d in raw
+                          if getattr(d, "comment", "") == tag
+                          and getattr(d, "entry", "") == "IN"}
+            closed_tag = any(getattr(d, "entry", "") == "OUT"
+                             and d.position_id in tagged_ids for d in raw)
         except Exception:
             pass
         tick = capture_tick(c, wait=2.0)
@@ -407,8 +449,9 @@ def sync(c):
                 events.append(f"sl/tp sync failed: {e}")
         else:
             events.append("demo position already open, in sync")
-    elif not paper and not gs:
-        events.append("flat both sides")
+    elif not paper:
+        events.append("flat both sides" if not stale else
+                      "paper flat, stale demo position(s) closed")
     return {"mode": "sync-live-demo", "events": events,
             "paper_position": paper["side"] if paper else None,
             "real_positions": len(real)}
