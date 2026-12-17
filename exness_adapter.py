@@ -368,19 +368,24 @@ def sync(c):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "dry"
-    c = connect()
+    t0 = time.time(); timing = {}
+    c = connect(); timing["connect"] = round(time.time() - t0, 2)
     try:
         c.init_trading()
     except Exception as e:
         print("init_trading:", e)
+    timing["init"] = round(time.time() - t0, 2)
     if mode == "all":
         import subprocess
-        f = feed(c)
+        f = feed(c); timing["feed"] = round(time.time() - t0, 2)
         bot = subprocess.run([sys.executable, os.path.join(HERE, "bot.py")],
                              capture_output=True, text=True, timeout=60)
-        result = sync(c)
+        timing["bot"] = round(time.time() - t0, 2)
+        result = sync(c); timing["sync"] = round(time.time() - t0, 2)
         result["feed"] = f; result["bot"] = bot.stdout.strip()[-300:]
         result["status"] = write_status(c, result)
+        timing["status"] = round(time.time() - t0, 2)
+        result["timing_s"] = timing
         print(json.dumps(result, default=str))
     elif mode == "feed":
         result = feed(c); write_status(c, {"mode": "feed", "events": ["data Exness terbaru"]})

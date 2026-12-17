@@ -11,12 +11,20 @@ if [ ! -f .last_pull ] || [ $(( $(date +%s) - $(stat -c %Y .last_pull) )) -gt 12
   timeout 20 git pull --ff-only -q 2>/dev/null || true
   touch .last_pull
 fi
-timeout 15 python3 mqtt_control.py sync >/dev/null 2>&1 || true
+T_START=$(date +%s)
+# Control read in parallel with the adapter (bot reads control.json
+# seconds later); serially it added ~3-10s of lag every cycle.
+timeout 15 python3 mqtt_control.py sync >/dev/null 2>&1 &
+CONTROL_PID=$!
 if ! (exec 3<>/dev/tcp/127.0.0.1/18080) 2>/dev/null; then
   nohup python3 ~/workspace/mt5-exness/proxy_fwd.py > ~/workspace/mt5-exness/proxy_fwd.log 2>&1 9>&- &
   sleep 2
 fi
-EXNESS_LIVE_ORDERS=1 timeout 120 .venv/bin/python exness_adapter.py all || python3 bot.py
+EXNESS_LIVE_ORDERS=1 timeout 120 .venv/bin/python exness_adapter.py all >> .adapter.log 2>&1 || python3 bot.py
+wait $CONTROL_PID 2>/dev/null || true
+echo "$(date -u +%FT%TZ) total_s=$(( $(date +%s) - T_START ))" >> .timing.log
+tail -n 200 .timing.log > .timing.tmp && mv .timing.tmp .timing.log
+tail -n 50 .adapter.log > .adapter.tmp && mv .adapter.tmp .adapter.log
 python3 -c "import json;json.dump({'state':json.load(open('state.json')),'exness':json.load(open('exness.json'))},open('dashboard.json','w'))" 2>/dev/null || true
 # Publish state to the `state` branch only: committing state to main every
 # ~30s saturates GitHub Pages builds and the dashboard code never deploys.

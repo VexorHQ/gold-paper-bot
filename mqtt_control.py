@@ -176,12 +176,15 @@ def _read_one(broker, topic, wait):
     return found
 
 def read(topic=TOPIC, wait=2):
-    """Parallel read of all brokers (was serial: ~20s of lag per run)."""
-    from concurrent.futures import ThreadPoolExecutor
-    found = []
-    with ThreadPoolExecutor(max_workers=len(BROKERS)) as ex:
-        for part in ex.map(lambda b: _read_one(b, topic, wait), BROKERS):
-            found += part
+    """EMQX first (only broker reachable from the VM; the others burn a
+    10s connect timeout each and were the realtime lag). Fallback to
+    the rest in parallel only if EMQX has nothing."""
+    found = _read_one(BROKERS[0], topic, wait)
+    if not found:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=len(BROKERS) - 1) as ex:
+            for part in ex.map(lambda b: _read_one(b, topic, wait), BROKERS[1:]):
+                found += part
     if found:
         def ts_of(v):
             try: return int(v.split(":", 1)[1])
