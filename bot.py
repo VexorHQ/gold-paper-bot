@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""LoopbackGold paper bot — XAUUSD scalping strategy, paper only.
+"""GoldScalper paper bot — XAUUSD scalping strategy, paper only.
 Data: Coinbase PAXG-USD 1m (tokenized gold proxy, not broker XAUUSD feed).
-Mirrors LoopbackGoldScalper.mq5 v1.01: M5 EMA50/200 trend, M1 RSI pullback
+Mirrors GoldScalper.mq5 v1.01: M5 EMA50/200 trend, M1 RSI pullback
 cross 50 + close vs EMA20, SL 1.5xATR, TP RR1.5, breakeven 1R, time-exit
 45m, risk 0.5% equity/trade, spread assumption 0.30, session 07-20 UTC,
 max 8 entries/day, daily halt -2%, cooldown 15m after loss. No real orders.
