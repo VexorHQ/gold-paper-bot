@@ -195,7 +195,7 @@ def close_position(st, events, exit_px, reason, when_ts):
     st["trades"].append({**pos, "exit": exit_px, "reason": reason,
                          "pnl": round(pnl, 2),
                          "closed": datetime.fromtimestamp(when_ts, timezone.utc).isoformat()})
-    st["cooldown_until"] = 0  # aggressive demo: no cooldown
+    st["cooldown_until"] = when_ts + 600 if reason == "SL" else 0  # 10m cooldown after SL (loss audit 17 Dec)
     events.append(f"closed {pos['side']} {reason} pnl {pnl:+.2f}")
     st["position"] = None
 
@@ -226,7 +226,7 @@ def process(st, cs, price, now_ts, m5=()):
                 close_position(st, events, pos["tp"], "TP", bar_end); pos = None
             elif bar_end - pos["opened"] >= 45 * 60:
                 close_position(st, events, cl, "time", bar_end); pos = None
-            elif not pos["be"] and ((hi - pos["entry"]) if d > 0 else (pos["entry"] - lo)) >= pos["risk_dist"]:
+            elif not pos["be"] and ((hi - pos["entry"]) if d > 0 else (pos["entry"] - lo)) >= 0.8 * pos["risk_dist"]:
                 pos["sl"] = pos["entry"]; pos["be"] = True
                 events.append("breakeven")
         # --- entry signal on this bar ---
@@ -237,19 +237,19 @@ def process(st, cs, price, now_ts, m5=()):
         # below; in-loop entry uses trend/EMA/RSI momentum.
         trend = trend_at(m5, t, cl)
         sig = "none"
-        if (trend == "up" or (trend == "flat" and cl > e20[i])) and cl > e20[i] and 50 <= r[i] < 85:
+        if (trend == "up" or (trend == "flat" and cl > e20[i])) and cl > e20[i] and 50 <= r[i] < 68:
             sig = "long"
-        elif (trend == "down" or (trend == "flat" and cl < e20[i])) and cl < e20[i] and 15 < r[i] <= 50:
+        elif (trend == "down" or (trend == "flat" and cl < e20[i])) and cl < e20[i] and 32 < r[i] <= 50:
             sig = "short"
         if i == todo[-1]:
             signal = sig
         daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
         if (sig != "none" and not st["position"]
                 and st["entries_today"] < MAX_ENTRIES and daily_pnl_pct > -HALT_PCT
-                and a[i] > 0 and bot_enabled()):
+                and a[i] > 0 and bot_enabled() and bar_end >= st.get("cooldown_until",0)):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
-            dist = 1.5 * a[i]
+            dist = 2.0 * a[i]  # wider SL: 1.5xATR was noise-stopped 6/7
             # oz; equity IDR. Junes 17 Dec 2026 "Abaikan risk": floor at
             # 1 oz = demo min lot 0.01, even if above the 0.5% budget,
             # so paper PnL matches the demo position actually opened.
@@ -272,10 +272,11 @@ def process(st, cs, price, now_ts, m5=()):
     daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
     fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60
     if (not st["position"] and bot_enabled() and fresh and a[-1] > 0
+            and abs(ind_score) >= 6 and now_ts >= st.get("cooldown_until",0)
             and st["entries_today"] < MAX_ENTRIES and daily_pnl_pct > -HALT_PCT):
         d = 1 if ind_dir == "long" else -1
         entry = price + d * SPREAD / 2
-        dist = 1.5 * a[-1]
+        dist = 2.0 * a[-1]
         units = max(1.0, (st["equity"] * RISK_PCT) / (dist * FX))
         st["position"] = {"side": ind_dir, "entry": entry,
                           "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
