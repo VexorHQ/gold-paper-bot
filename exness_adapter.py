@@ -167,36 +167,63 @@ def fetch_history(c, tries=3):
 
 
 def build_history(raw_deals):
-    """Closed-position rows exactly as MT5 History shows them.
+    """One row per closed POSITION, net profit/loss for the position.
 
-    The OUT deal alone is misleading (Junes 17 Dec 2026, "history
-    inaccurate"): its action is the CLOSING side (a closed SELL
-    position shows as BUY) and its price is the close price, so the
-    dashboard disagreed with MT5 on direction and price. Pair each
-    OUT deal with the IN deal of the same position_id: type/open
-    price/open time come from IN, close price/time/profit from OUT.
+    Two ways the raw OUT deals mislead (Junes 17 Dec 2026, first
+    "history inaccurate", then "yang tidak akurat jumlah profit/los
+    nya"):
+    1. An OUT deal's action is the CLOSING side (a closed SELL shows
+       as BUY) and its price is the close price — type/open price/
+       open time must come from the IN deal of the same position_id.
+    2. A position closed in stages has several OUT deals (verified
+       live: one SELL 0.05 closed as 5x 0.01 chunks, one BUY 0.03 as
+       0.01+0.02). One row per OUT deal showed each chunk's partial
+       profit as if it were the position's result, so the amounts
+       disagreed with the position P/L in MT5. Aggregate all OUT
+       deals of a position_id: net_profit = sum of OUT profits,
+       volume = sum of OUT volumes, close price = volume-weighted
+       average. Sum of all rows' net_profit + deposits == balance
+       exactly (no hidden commission/swap fields on this account:
+       verified 5,000,000 - 1,067,285.21 = 3,932,714.79 balance).
     """
-    ins = {}
+    by_pos = {}
     for d in raw_deals:
-        if getattr(d, "entry", "") == "IN":
-            ins.setdefault(d.position_id, []).append(d)
+        if not getattr(d, "position_id", 0):
+            continue  # balance/deposit deals, not positions
+        by_pos.setdefault(d.position_id, []).append(d)
     rows = []
-    for d in raw_deals:
-        if getattr(d, "entry", "") != "OUT":
-            continue
-        in_deals = ins.get(d.position_id) or []
-        first_in = min(in_deals, key=lambda x: x.time) if in_deals else None
-        pos_type = first_in.action if first_in else (
-            "SELL" if d.action == "BUY" else "BUY")
+    for position_id, deals in by_pos.items():
+        ins = [d for d in deals if getattr(d, "entry", "") == "IN"]
+        outs = sorted((d for d in deals
+                       if getattr(d, "entry", "") == "OUT"),
+                      key=lambda x: x.time)
+        if not outs:
+            continue  # still open
+        last_out = outs[-1]
+        open_vol = sum(d.volume for d in ins)
+        close_vol = sum(d.volume for d in outs)
+        pos_type = ins[0].action if ins else (
+            "SELL" if last_out.action == "BUY" else "BUY")
+        open_price = (sum(d.price * d.volume for d in ins) / open_vol
+                      if ins and open_vol else
+                      getattr(last_out, "price_position", 0) or None)
+        net_profit = round(sum(d.profit for d in outs), 2)
         rows.append({
-            "deal": d.deal, "symbol": d.symbol, "position_id": d.position_id,
-            "type": pos_type, "action": d.action,
-            "open_time": first_in.time if first_in else None,
-            "open_price": (first_in.price if first_in
-                           else getattr(d, "price_position", 0) or None),
-            "time": d.time, "price": d.price, "volume": d.volume,
-            "profit": d.profit, "sl": d.sl, "tp": d.tp,
-            "comment": d.comment,
+            "deal": last_out.deal, "symbol": last_out.symbol,
+            "position_id": position_id,
+            "type": pos_type, "action": last_out.action,
+            "open_time": min(d.time for d in ins) if ins else None,
+            "open_price": open_price,
+            "time": last_out.time,
+            "price": (sum(d.price * d.volume for d in outs) / close_vol
+                      if close_vol else last_out.price),
+            "volume": round(close_vol, 2),
+            "open_volume": round(open_vol, 2),
+            "partial": bool(open_vol and close_vol < open_vol - 1e-9),
+            "close_deals": len(outs),
+            "profit": net_profit, "net_profit": net_profit,
+            "sl": last_out.sl, "tp": last_out.tp,
+            "comment": last_out.comment,
         })
     return sorted(rows, key=lambda x: x["time"])
 
@@ -270,7 +297,7 @@ def write_status(c, result):
         prev_tickets = sorted(d.get("ticket") for d in prev_status.get("positions_detail") or [])
         cur_tickets = sorted(p.ticket for p in positions)
         if (prev_deals
-                and all("open_price" in d for d in prev_deals)
+                and all("net_profit" in d for d in prev_deals)
                 and prev_status.get("positions") == len(positions)
                 and prev_tickets == cur_tickets
                 and cache_age < 300):
@@ -309,6 +336,8 @@ def write_status(c, result):
             "positions": len(positions),
             "positions_detail": pos_detail,
             "deals": deals,
+            "history_total_profit": round(
+                sum(d.get("net_profit", d.get("profit", 0)) for d in deals), 2),
             "deals_fetched_at": deals_fetched_at,
             "tick": tick,
             "last_sync": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
