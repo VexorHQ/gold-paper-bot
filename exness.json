@@ -1,1 +1,1 @@
-{"connected": true, "server": "Exness-MT5Trial7", "symbol": "XAUUSDm", "balance": 5000000.0, "equity": 5041206.33, "free_margin": 5041206.33, "currency": "IDR", "positions": 1, "last_sync": "2026-12-17T09:10:42Z", "mode": "sync-live-demo", "events": ["breakeven SL synced"]}
+{"connected": true, "server": "Exness-MT5Trial7", "symbol": "XAUUSDm", "balance": 5000000.0, "equity": 5032376.31, "free_margin": 5032376.31, "currency": "IDR", "positions": 1, "last_sync": "2026-12-17T09:11:42Z", "mode": "sync-live-demo", "events": ["breakeven SL synced"]}
