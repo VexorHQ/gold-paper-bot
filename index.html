@@ -442,15 +442,21 @@ function renderPosProgress(cur,pos,profit){
  if(pos.price_open!=null){
   const entryPct=Math.max(0,Math.min(100,(pos.price_open-pos.sl)/(pos.tp-pos.sl)*100));
   const mark=$('pos-entry-mark');mark.style.left=entryPct+'%';mark.style.display='block';
-  // Ball left of the white entry tick = floating minus; right of it = plus.
-  // Minus/plus from actual floating profit when known (swap/commission can
-  // make profit minus even a hair right of entry); ball stays price-true.
-  const minus=profit!=null?profit<0:pct<entryPct-0.05;
-  const plus=profit!=null?profit>0:pct>entryPct+0.05;
-  $('pos-progress-lbl').textContent=Math.round(pct)+'% menuju TP · '+(minus?'minus':plus?'plus':'impas');
+  // Percentage is progress FROM ENTRY, not position inside the whole SL-TP
+  // range: entry=0%, TP=+100%, SL=-100%. (Whole-range pct read ~40% at entry
+  // and ~49% when price had only covered 16% of entry->TP.)
+  const dir=pos.type==='BUY'?1:-1;
+  const move=dir*(cur-pos.price_open);
+  const tpDist=Math.abs(pos.tp-pos.price_open),slDist=Math.abs(pos.price_open-pos.sl);
+  const denom=move>=0?tpDist:slDist;
+  const progress=denom>0?move/denom*100:0;
+  const pctText=(progress>0?'+':progress<0?'−':'')+Math.abs(progress).toFixed(1).replace('.',',')+'%';
+  const minus=profit!=null?profit<0:move<0;
+  const plus=profit!=null?profit>0:move>0;
+  $('pos-progress-lbl').textContent=pctText+' dari entry '+(move>=0?'ke TP':'ke SL')+' · '+(minus?'minus':plus?'plus':'impas');
  }else{
   $('pos-entry-mark').style.display='none';
-  $('pos-progress-lbl').textContent=Math.round(pct)+'% menuju TP';
+  $('pos-progress-lbl').textContent='—';
  }
 }
 function renderStatus(){
