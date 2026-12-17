@@ -145,7 +145,6 @@ def write_status(c, result):
     Every number here is read from the Exness MT5 account itself —
     the dashboard must not recompute equity/floating from paper state."""
     try:
-        tick = capture_tick(c)
         acc = c.get_account_summary()
         positions = c.get_positions()
         # mt5direct mis-parses leverage (offset 93 -> 2000000000) and so
@@ -191,6 +190,7 @@ def write_status(c, result):
             deals = sorted(deals, key=lambda x: x["time"])[-20:]
         except Exception:
             deals = []
+        tick = capture_tick(c)
         status = {
             "connected": True,
             "server": SERVER,
@@ -214,6 +214,19 @@ def write_status(c, result):
             "events": result.get("events", []),
         }
     except Exception as e:
+        # Never overwrite last good MT5 snapshot with nulls.
+        try:
+            prev = json.load(open(EXNESS_STATUS))
+            if prev.get("connected") and prev.get("balance") is not None:
+                prev["events"] = result.get("events", [])
+                prev["sync_error"] = str(e)[:200]
+                tmp = EXNESS_STATUS + ".tmp"
+                with open(tmp, "w") as f:
+                    json.dump(prev, f)
+                os.replace(tmp, EXNESS_STATUS)
+                return prev
+        except Exception:
+            pass
         status = {
             "connected": False,
             "server": SERVER,
