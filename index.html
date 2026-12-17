@@ -10,36 +10,36 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <title>Gold Scalper — Demo Exness MT5 XAUUSD</title>
 <style>
-*{box-sizing:border-box}body{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#0b0e13;color:#f2f4f7;font-variant-numeric:tabular-nums}
-.layout{display:flex;min-height:100vh}
+*{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#0b0e13;color:#f2f4f7;font-variant-numeric:tabular-nums}
+.layout{display:flex;min-height:100vh;max-width:100%}
 aside{width:220px;flex:none;background:#10141c;border-right:1px solid #232a36;padding:20px 16px}
 .logo{font-size:19px;font-weight:800}.logo span{color:#e8b93e}
 .nav{margin-top:22px;display:grid;gap:6px}.nav a{color:#c7cfdb;text-decoration:none;padding:11px 12px;border-radius:10px;font-size:14px;display:flex;gap:9px;align-items:center;min-height:44px}
 .nav a.on{background:#1a2130;color:#fff}.nav svg{width:17px;height:17px;stroke:#e8b93e;fill:none;stroke-width:2}
 main{flex:1;min-width:0;padding:calc(18px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));max-width:980px;margin:0 auto;width:100%}
-.top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-h1{font-size:21px;margin:0}.badge{background:#e8b93e;color:#14100a;font-weight:800;font-size:11px;padding:3px 9px;border-radius:99px;vertical-align:2px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.top>*{min-width:0}
+h1{font-size:21px;margin:0;overflow-wrap:break-word}.badge{background:#e8b93e;color:#14100a;font-weight:800;font-size:11px;padding:3px 9px;border-radius:99px;vertical-align:2px}
 .sub{color:#93a0b4;font-size:13px;line-height:1.5}
-.q3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
-.card{background:#131922;border:1px solid #232a36;border-radius:14px;padding:14px}
+.q3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}.q3>*{min-width:0}
+.card{background:#131922;border:1px solid #232a36;border-radius:14px;padding:14px;min-width:0;max-width:100%}
 .q3 .k{color:#93a0b4;font-size:12px}.q3 .v{font-size:17px;font-weight:700;margin-top:4px;line-height:1.35}
 .ok{color:#3fb950}.bad{color:#f0a13e}.neg{color:#f85149}.pos{color:#3fb950}
 .price{font-size:44px;font-weight:800;letter-spacing:-.5px;transition:color .25s}.price.up{color:#3fb950}.price.dn{color:#f85149}.tickdot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#3fb950;margin-right:6px;animation:pulse 1s infinite}@keyframes pulse{50%{opacity:.25}}
 .tv{height:460px;background:#131922;border:1px solid #232a36;border-radius:14px;overflow:hidden;margin-top:12px}
 .tv iframe{width:100%;height:100%;border:0;display:block}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}.grid>*{min-width:0}
 .grid .k{color:#93a0b4;font-size:12px}.grid .v{font-size:20px;font-weight:700;margin-top:3px}
 .check{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:7px;font-size:14px}
-.check li{display:flex;gap:9px;align-items:center}
+.check li{display:flex;gap:9px;align-items:center}.check li>span:last-child{min-width:0;overflow-wrap:anywhere}
 .dot{width:20px;height:20px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800}
 .dot.y{background:#12351f;color:#3fb950}.dot.n{background:#3a2a10;color:#f0a13e}
-table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;border-bottom:1px solid #1e2634;text-align:right}td:first-child,th:first-child{text-align:left}
+table{width:100%;max-width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;border-bottom:1px solid #1e2634;text-align:right;overflow-wrap:anywhere;vertical-align:top}td:first-child,th:first-child{text-align:left}td:nth-child(1),th:nth-child(1){width:22%}td:nth-child(2),th:nth-child(2){width:21%}td:nth-child(3),th:nth-child(3){width:18%}td:nth-child(4),th:nth-child(4){width:11%}td:nth-child(5),th:nth-child(5){width:28%}
 .controls{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
-.btn{flex:1;min-width:140px;min-height:52px;border:0;border-radius:12px;font-size:16px;font-weight:800;cursor:pointer}
+.btn{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;min-height:52px;border:0;border-radius:12px;font-size:16px;font-weight:800;cursor:pointer}
 .btn.start{background:#238636;color:#fff}.btn.stop{background:#da3633;color:#fff}
 .btn:disabled{opacity:.38;cursor:not-allowed}
-.warn{color:#93a0b4;font-size:12px;line-height:1.6;margin-top:14px}
-@media(max-width:760px){aside{display:none}main{padding:14px}.q3{grid-template-columns:1fr}.price{font-size:38px}.tv{height:420px}}
+.v,.k,.sub{overflow-wrap:anywhere}.price{overflow-wrap:anywhere}input{max-width:100%}.warn{color:#93a0b4;font-size:12px;line-height:1.6;margin-top:14px}
+@media(max-width:760px){aside{display:none}main{padding:14px}.q3{grid-template-columns:minmax(0,1fr)}.grid{grid-template-columns:minmax(0,1fr)}.card .grid{grid-template-columns:repeat(2,minmax(0,1fr))}#exness .grid{grid-template-columns:minmax(0,1fr)}.price{font-size:38px}.tv{height:420px}table{font-size:11px}td,th{padding:7px 2px}.grid .v{font-size:18px}#riwayat>div:last-child{flex-wrap:wrap}#hist-page{order:-1;flex:1 1 100%;text-align:center}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body><div class="layout">
 <aside><div class="logo">Gold <span>Scalper</span></div>
@@ -86,7 +86,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <div class="card"><div class="k">Equity MT5 Exness (IDR)</div><div class="v" id="equity">—</div></div>
 <div class="card"><div class="k">Floating P/L MT5</div><div class="v" id="daypnl">—</div></div>
 <div class="card"><div class="k">Posisi aktif MT5 — persis akun demo</div><div class="v" id="position" style="font-size:17px">—</div>
-<div class="grid" style="margin:10px 0 0;grid-template-columns:1fr 1fr">
+<div class="grid" style="margin:10px 0 0;grid-template-columns:repeat(2,minmax(0,1fr))">
 <div><div class="k">Entry</div><div class="v" id="pos-entry" style="font-size:16px">—</div></div>
 <div><div class="k">Harga sekarang MT5</div><div class="v" id="pos-now" style="font-size:16px">—</div></div>
 <div><div class="k">Stop Loss</div><div class="v neg" id="pos-sl" style="font-size:16px">—</div></div>
@@ -124,7 +124,7 @@ const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 let lastBid=null,lastAsk=null,stateAt=0,lastState=null,lastEx=null,lastSeq=0,lastMqttAt=0,lastDashAt=0,prevShownBid=null,tickSeq=0,tickAt=0,tickCount=0,tickSession=null,lastTickRecv=0;
 let histDeals=[],histPage=0;const HIST_PER=10;
-function renderHistory(){const total=histDeals.length,pages=Math.max(1,Math.ceil(total/HIST_PER));histPage=Math.min(Math.max(0,histPage),pages-1);const rows=histDeals.slice(histPage*HIST_PER,histPage*HIST_PER+HIST_PER);$('hist-page').textContent=total?('Halaman '+(histPage+1)+'/'+pages+' · '+total+' deal'):'—';$('hist-prev').disabled=histPage<=0;$('hist-next').disabled=histPage>=pages-1;if(!total){$('trades').textContent='Belum ada deal closed di MT5.';return;}$('trades').innerHTML='<table><tr><th>Waktu</th><th>Deal</th><th>Harga</th><th>Volume</th><th>Profit MT5</th></tr>'+rows.map(d=>'<tr><td>'+new Date(d.time*1000).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Jakarta'})+'</td><td>'+esc(d.action)+' #'+esc(d.deal)+'</td><td>'+fmt(d.price,3)+'</td><td>'+fmt(d.volume,2)+'</td><td class="'+(d.profit>=0?'pos':'neg')+'">'+(d.profit>=0?'+':'')+'Rp'+fmt(d.profit,2)+'</td></tr>').join('')+'</table>';}
+function renderHistory(){const total=histDeals.length,pages=Math.max(1,Math.ceil(total/HIST_PER));histPage=Math.min(Math.max(0,histPage),pages-1);const rows=histDeals.slice(histPage*HIST_PER,histPage*HIST_PER+HIST_PER);$('hist-page').textContent=total?('Halaman '+(histPage+1)+'/'+pages+' · '+total+' deal'):'—';$('hist-prev').disabled=histPage<=0;$('hist-next').disabled=histPage>=pages-1;if(!total){$('trades').textContent='Belum ada deal closed di MT5.';return;}$('trades').innerHTML='<table><tr><th>Waktu</th><th>Deal</th><th>Harga</th><th>Vol</th><th>Profit MT5</th></tr>'+rows.map(d=>'<tr><td>'+new Date(d.time*1000).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Jakarta'})+'</td><td>'+esc(d.action)+' #'+esc(d.deal)+'</td><td>'+fmt(d.price,3)+'</td><td>'+fmt(d.volume,2)+'</td><td class="'+(d.profit>=0?'pos':'neg')+'">'+(d.profit>=0?'+':'')+'Rp'+fmt(d.profit,2)+'</td></tr>').join('')+'</table>';}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB';renderStatus()},1000);
 function renderStatus(){
