@@ -2,10 +2,13 @@
 """GoldScalper paper bot — XAUUSD scalping strategy, paper only.
 Data: XAUUSD spot via biquote MT5 feed (same instrument as the
 TradingView OANDA:XAUUSD chart; small broker-to-broker differences remain).
-Mirrors GoldScalper.mq5 v1.01: M5 EMA50/200 trend, M1 RSI pullback
-cross 50 + close vs EMA20, SL 1.5xATR, TP RR1.5, breakeven 1R, time-exit
-45m, risk 0.5% equity/trade, spread assumption 0.30, session 07-20 UTC,
-max 8 entries/day, daily halt -2%, cooldown 15m after loss. No real orders.
+AGGRESSIVE DEMO mode (Junes 17 Dec 2026): bebas buka posisi, target
+agresif, buka posisi saat START, pakai semua teknik/indikator sebagai
+voting arah (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI,
+Williams %R, ROC, Ichimoku, Donchian, VWAP, Parabolic SAR, ATR, tren
+M5). SL/TP TETAP: SL 1.5xATR, TP RR1.5, breakeven 1R, time-exit 45m.
+Risk cap diabaikan untuk demo (lot minimum 0.01 selalu diizinkan),
+maks 50 entry/hari, halt katastrofe -10%/hari, tanpa cooldown/sesi.
 State in state.json next to this file. Prints one JSON line summary.
 Cron runs every 5m, so each run replays every new completed 1m bar
 (entry + SL/TP/BE/time management per bar), not just the last bar."""
@@ -22,6 +25,8 @@ FX = 16700.0  # USDIDR, refreshed in main()
 SPREAD = 0.30
 SOURCE = "biquote"
 RISK_PCT = 0.005
+MAX_ENTRIES = 50
+HALT_PCT = 0.10
 
 def fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -74,6 +79,82 @@ def atr(candles, period=14):
         out[i] = a
     return out
 
+def sma(vals, period):
+    return sum(vals[-period:]) / min(period, len(vals)) if vals else 0.0
+
+def stdev(vals):
+    m = sum(vals) / len(vals)
+    return (sum((v - m) ** 2 for v in vals) / len(vals)) ** 0.5
+
+def indicator_vote(cs, m5):
+    """All-techniques direction vote on completed M1 bars (+M5 trend).
+    Returns (direction, score, detail dict). +1 bullish / -1 bearish
+    per technique; ATR/ADX measure strength, not direction alone."""
+    closes = [c[4] for c in cs]; highs = [c[2] for c in cs]; lows = [c[3] for c in cs]
+    cl = closes[-1]; votes = {}
+    e20 = ema(closes, 20)[-1]; e50 = ema(closes, 50)[-1]; e200 = ema(closes, 200)[-1]
+    votes["EMA20"] = 1 if cl > e20 else -1
+    votes["EMA50/200"] = 1 if e50 > e200 else -1
+    votes["SMA20/50"] = 1 if sma(closes, 20) > sma(closes, 50) else -1
+    tr = trend_at(m5, cs[-1][0], cl)
+    votes["TrenM5"] = 1 if tr == "up" else -1 if tr == "down" else (1 if cl > e20 else -1)
+    r = rsi(closes)[-1]
+    votes["RSI"] = 1 if r >= 50 else -1
+    macd_line = [a - b for a, b in zip(ema(closes, 12), ema(closes, 26))]
+    macd_sig = ema(macd_line, 9)[-1]
+    votes["MACD"] = 1 if macd_line[-1] > macd_sig else -1
+    hh, ll = max(highs[-14:]), min(lows[-14:])
+    stoch = 100 * (cl - ll) / (hh - ll) if hh > ll else 50.0
+    votes["Stochastic"] = 1 if stoch >= 50 else -1
+    mid, sd = sma(closes, 20), stdev(closes[-20:])
+    pct_b = (cl - (mid - 2 * sd)) / (4 * sd) if sd else 0.5
+    votes["Bollinger"] = 1 if pct_b >= 0.5 else -1
+    tp_ = [(h + l + c) / 3 for h, l, c in zip(highs, lows, closes)]
+    md = sum(abs(x - sma(tp_, 20)) for x in tp_[-20:]) / 20
+    cci = (tp_[-1] - sma(tp_, 20)) / (0.015 * md) if md else 0.0
+    votes["CCI"] = 1 if cci >= 0 else -1
+    willr = -100 * (hh - cl) / (hh - ll) if hh > ll else -50.0
+    votes["WilliamsR"] = 1 if willr >= -50 else -1
+    roc = 100 * (cl / closes[-11] - 1) if len(closes) > 10 and closes[-11] else 0.0
+    votes["ROC"] = 1 if roc >= 0 else -1
+    tenkan = (max(highs[-9:]) + min(lows[-9:])) / 2
+    kijun = (max(highs[-26:]) + min(lows[-26:])) / 2
+    votes["Ichimoku"] = 1 if tenkan > kijun else -1
+    don_mid = (max(highs[-20:]) + min(lows[-20:])) / 2
+    votes["Donchian"] = 1 if cl > don_mid else -1
+    vwap = sma(tp_, 60)
+    votes["VWAP"] = 1 if cl > vwap else -1
+    # Parabolic SAR (simplified, last 60 bars)
+    sar, ep, af, up = lows[-60], highs[-60], 0.02, True
+    for h, l in zip(highs[-59:], lows[-59:]):
+        sar = sar + af * (ep - sar)
+        if up:
+            if l < sar: up, sar, ep, af = False, ep, l, 0.02
+            elif h > ep: ep, af = h, min(af + 0.02, 0.2)
+        else:
+            if h > sar: up, sar, ep, af = True, ep, h, 0.02
+            elif l < ep: ep, af = l, min(af + 0.02, 0.2)
+    votes["ParabolicSAR"] = 1 if up else -1
+    # ADX strength (Wilder, simplified) — reported, votes with DI direction
+    pdm = ndm = tr_sum = 0.0
+    for i in range(max(1, len(cs) - 28), len(cs)):
+        up_m, dn_m = highs[i] - highs[i-1], lows[i-1] - lows[i]
+        pdm += up_m if up_m > dn_m and up_m > 0 else 0
+        ndm += dn_m if dn_m > up_m and dn_m > 0 else 0
+        tr_sum += max(highs[i] - lows[i], abs(highs[i] - closes[i-1]), abs(lows[i] - closes[i-1]))
+    pdi = 100 * pdm / tr_sum if tr_sum else 0; ndi = 100 * ndm / tr_sum if tr_sum else 0
+    adx = 100 * abs(pdi - ndi) / (pdi + ndi) if (pdi + ndi) else 0
+    votes["ADX_DI"] = 1 if pdi >= ndi else -1
+    score = sum(votes.values())
+    direction = "long" if score > 0 or (score == 0 and cl >= e20) else "short"
+    detail = {"votes": votes, "score": score, "total": len(votes),
+              "rsi": round(r, 1), "macd_hist": round(macd_line[-1] - macd_sig, 3),
+              "stochastic": round(stoch, 1), "bollinger_pct_b": round(pct_b, 2),
+              "cci": round(cci, 1), "williams_r": round(willr, 1),
+              "roc_pct": round(roc, 3), "adx": round(adx, 1),
+              "ema20": round(e20, 2), "vwap": round(vwap, 2)}
+    return direction, score, detail
+
 def bot_enabled():
     if os.path.exists(PAUSE):
         return False
@@ -114,8 +195,7 @@ def close_position(st, events, exit_px, reason, when_ts):
     st["trades"].append({**pos, "exit": exit_px, "reason": reason,
                          "pnl": round(pnl, 2),
                          "closed": datetime.fromtimestamp(when_ts, timezone.utc).isoformat()})
-    if pnl < 0:
-        st["cooldown_until"] = when_ts + 15 * 60
+    st["cooldown_until"] = 0  # aggressive demo: no cooldown
     events.append(f"closed {pos['side']} {reason} pnl {pnl:+.2f}")
     st["position"] = None
 
@@ -152,26 +232,21 @@ def process(st, cs, price, now_ts, m5=()):
         # --- entry signal on this bar ---
         if i < 4 or bar_end < now_ts - 12 * 60:
             continue
-        dt = datetime.fromtimestamp(t, timezone.utc)
-        in_session = 7 <= dt.hour < 20 and not (dt.weekday() == 4 and dt.hour >= 18)
+        # Aggressive demo: momentum direction, no pullback/cross/session/
+        # cooldown gates. Full indicator vote decides forced START entry
+        # below; in-loop entry uses trend/EMA/RSI momentum.
         trend = trend_at(m5, t, cl)
-        pull_long = any(r[j] <= 40 for j in range(i - 3, i))
-        pull_short = any(r[j] >= 60 for j in range(i - 3, i))
-        cross_up = r[i - 1] < 50 <= r[i] < 70
-        cross_dn = r[i - 1] > 50 >= r[i] > 30
-        near = abs(cl - e20[i]) <= a[i]
         sig = "none"
-        if trend == "up" and pull_long and cross_up and cl > e20[i] and cl > op and near:
+        if (trend == "up" or (trend == "flat" and cl > e20[i])) and cl > e20[i] and 50 <= r[i] < 85:
             sig = "long"
-        elif trend == "down" and pull_short and cross_dn and cl < e20[i] and cl < op and near:
+        elif (trend == "down" or (trend == "flat" and cl < e20[i])) and cl < e20[i] and 15 < r[i] <= 50:
             sig = "short"
         if i == todo[-1]:
             signal = sig
         daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
-        if (sig != "none" and not st["position"] and in_session
-                and st["entries_today"] < 8 and daily_pnl_pct > -0.02
-                and bar_end >= st["cooldown_until"] and a[i] > 0 and bot_enabled()
-                and SPREAD <= 0.35 * a[i]):
+        if (sig != "none" and not st["position"]
+                and st["entries_today"] < MAX_ENTRIES and daily_pnl_pct > -HALT_PCT
+                and a[i] > 0 and bot_enabled()):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
             dist = 1.5 * a[i]
@@ -188,6 +263,29 @@ def process(st, cs, price, now_ts, m5=()):
             events.append(f"opened {sig} @ {entry:.2f} sl {entry-d*dist:.2f} tp {entry+d*1.5*dist:.2f}")
     if cs:
         st["last_bar"] = cs[-1][0]
+    # --- OPEN ON START (aggressive demo, Junes 17 Dec 2026) ---
+    # Whenever bot is START/enabled and flat with fresh data, open a
+    # position immediately in the all-indicator vote direction.
+    # SL/TP kept exactly: SL 1.5xATR, TP RR1.5.
+    ind_dir, ind_score, ind_detail = indicator_vote(cs, m5) if len(cs) >= 60 else ("long", 0, {})
+    st["_indicators"] = ind_detail
+    daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
+    fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60
+    if (not st["position"] and bot_enabled() and fresh and a[-1] > 0
+            and st["entries_today"] < MAX_ENTRIES and daily_pnl_pct > -HALT_PCT):
+        d = 1 if ind_dir == "long" else -1
+        entry = price + d * SPREAD / 2
+        dist = 1.5 * a[-1]
+        units = max(1.0, (st["equity"] * RISK_PCT) / (dist * FX))
+        st["position"] = {"side": ind_dir, "entry": entry,
+                          "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
+                          "risk_dist": dist, "units": units, "be": False,
+                          "opened": int(now_ts),
+                          "opened_iso": datetime.fromtimestamp(now_ts, timezone.utc).isoformat(),
+                          "vote_score": ind_score}
+        st["entries_today"] += 1
+        signal = ind_dir
+        events.append(f"opened {ind_dir} @ {entry:.2f} sl {entry-d*dist:.2f} tp {entry+d*1.5*dist:.2f} vote {ind_score:+d}")
     # --- final live-price check (between bars) ---
     pos = st["position"]
     if pos:
@@ -198,11 +296,11 @@ def process(st, cs, price, now_ts, m5=()):
             close_position(st, events, pos["tp"], "TP", now_ts)
         elif now_ts - pos["opened"] >= 45 * 60:
             close_position(st, events, price, "time", now_ts)
-    # halt 2% realized+unrealized: close + block
+    # halt katastrofe 10% realized+unrealized: close + block
     if st["position"]:
         p0=st["position"]; d0=1 if p0["side"]=="long" else -1
         fl0=((price-p0["entry"])*d0-SPREAD)*p0["units"]*FX
-        if (st["equity"]+fl0-st["day_start_equity"])/st["day_start_equity"] <= -0.02:
+        if (st["equity"]+fl0-st["day_start_equity"])/st["day_start_equity"] <= -HALT_PCT:
             close_position(st, events, price, "halt", now_ts)
     floating = 0.0
     if st["position"]:
@@ -223,27 +321,26 @@ def process(st, cs, price, now_ts, m5=()):
         "enabled": bot_enabled(),
         "entries_today": st["entries_today"],
         "day_pnl_pct": round((st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"]*100,2),
-        "halted": (st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"] <= -0.02,
-        "spread": SPREAD, "atr_needed": round(SPREAD/0.35,2), "source": SOURCE,
+        "halted": (st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"] <= -HALT_PCT,
+        "spread": SPREAD, "atr_needed": 0, "mode": "aggressive-demo", "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
         "risk_budget_idr": round(st["equity"]*RISK_PCT),
     }
-    sn=st["snapshot"]; tr=sn["trend"]
-    pull = any(r[j]<=40 for j in range(max(0,len(r)-4),len(r)-1)) if tr=="up" else any(r[j]>=60 for j in range(max(0,len(r)-4),len(r)-1)) if tr=="down" else False
-    cross = (r[-2]<50<=r[-1]) if tr=="up" and len(r)>1 else (r[-2]>50>=r[-1]) if tr=="down" and len(r)>1 else False
+    sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     reasons=[
-      ("sesi","Sesi 14.00–03.00 WIB",sn["in_session"]),
+      ("mode","Mode agresif demo — bebas buka posisi",True),
       ("pause","Bot START (tidak di-stop)",not sn["paused"]),
-      ("halt","Belum kena halt rugi 2%",not sn["halted"]),
-      ("spread",f"Volatilitas ATR {sn["atr"]} (perlu ≥ {sn["atr_needed"]})",SPREAD<=0.35*(a[-1] if a else 0)),
-      ("tren",f"Tren M5 jelas ({tr.upper()})",tr!="flat"),
-      ("pullback","RSI pullback terbentuk",pull),
-      ("cross","RSI cross 50 searah tren",cross),
-      ("posisi","Tidak ada posisi terbuka",st["position"] is None),
-      ("kuota",f"Kuota entry hari ini ({st['entries_today']}/8)",st["entries_today"]<8),
+      ("halt","Belum kena halt katastrofe 10%",not sn["halted"]),
+      ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)}",bool(ind)),
+      ("sltp","SL 1,5×ATR + TP RR 1,5 terpasang",True),
+      ("posisi","Posisi terbuka" if st["position"] else "Flat — buka posisi saat START/run berikut",True),
+      ("kuota",f"Kuota entry hari ini ({st['entries_today']}/{MAX_ENTRIES})",st["entries_today"]<MAX_ENTRIES),
     ]
     sn["reasons"]=[{"k":k,"label":l,"ok":bool(o)} for k,l,o in reasons]
-    sn["main_reason"]=next((l for k,l,o in reasons if not o),"Semua syarat lolos — menunggu bar selesai berikutnya")
+    sn["main_reason"]=("Posisi terbuka, menunggu SL/TP" if st["position"]
+                       else next((l for k,l,o in reasons if not o),
+                                 "Flat + START — posisi dibuka run berikut"))
+    st.pop("_indicators", None)
     return events, floating
 
 def main():

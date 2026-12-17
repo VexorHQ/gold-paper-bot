@@ -42,7 +42,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 </nav><p class="sub" style="margin-top:20px">PAPER + DEMO EXNESS<br>XAUUSD · tanpa uang nyata</p></aside>
 <main>
 <div class="top"><h1>Gold Scalper <span class="badge">PAPER + DEMO EXNESS</span></h1><div class="sub" id="clock">— WIB</div></div>
-<div class="sub">Bot scalping XAUUSD · chart TradingView live · semua data realtime · strategi EA MT5 · sesi 14.00–03.00 WIB</div>
+<div class="sub">Bot scalping XAUUSD · chart TradingView live · semua data realtime · mode agresif demo · bebas buka posisi · semua indikator · SL/TP tetap</div>
 
 <div class="controls">
 <button class="btn start" id="btn-start" type="button">▶ START BOT</button>
@@ -53,7 +53,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <div class="q3">
 <div class="card"><div class="k">1 · Bot jalan?</div><div class="v" id="q-bot">Memuat…</div><div class="sub" id="q-age"></div></div>
 <div class="card"><div class="k">2 · Posisi / halt?</div><div class="v" id="q-pos">—</div><div class="sub" id="q-halt"></div></div>
-<div class="card"><div class="k">3 · Kenapa belum entry?</div><div class="v" id="q-why" style="font-size:15px">—</div></div>
+<div class="card"><div class="k">3 · Status entry agresif?</div><div class="v" id="q-why" style="font-size:15px">—</div></div>
 </div>
 
 <div class="price" id="price">—</div>
@@ -67,7 +67,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <div class="card"><div class="k">Equity bot (basis demo Exness IDR)</div><div class="v" id="equity">—</div></div>
 <div class="card"><div class="k">P&amp;L hari ini</div><div class="v" id="daypnl">—</div></div>
 <div class="card"><div class="k">Posisi aktif</div><div class="v" id="position" style="font-size:15px">—</div></div>
-<div class="card"><div class="k">Tren M5 · RSI M1 · ATR</div><div class="v" id="indicators" style="font-size:16px">—</div></div>
+<div class="card"><div class="k">Voting semua indikator · tren · RSI · ATR</div><div class="v" id="indicators" style="font-size:16px">—</div></div>
 </div>
 
 <div class="card" id="exness" style="margin-bottom:12px"><b>Demo Exness MT5</b>
@@ -83,7 +83,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 
 <div class="card" id="riwayat" style="margin-top:12px"><b>Riwayat trade</b><div id="trades" class="sub" style="margin-top:8px">Belum ada trade.</div></div>
 
-<p class="warn">PAPER + DEMO EXNESS, bukan uang nyata dan bukan bukti profit. Posisi paper dimirror ke demo Exness; Modal bot mengikuti saldo demo terbaru (Rp5.000.000), target risk 0,5% = Rp25.000/trade; atas perintah Junes batas risk diabaikan untuk demo — entry selalu diizinkan minimal lot 0,01 walau melebihi budget. Sinyal dari candle Exness XAUUSDm terbaru tiap menit (fallback biquote berlabel), halt rugi 2%/hari, tanpa martingale/grid. Sinyal memang jarang (±29 trade/6 minggu backtest proxy lama). Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
+<p class="warn">PAPER + DEMO EXNESS, bukan uang nyata dan bukan bukti profit. Posisi paper dimirror ke demo Exness; Modal bot mengikuti saldo demo terbaru (Rp5.000.000), target risk 0,5% = Rp25.000/trade; atas perintah Junes batas risk diabaikan untuk demo — entry selalu diizinkan minimal lot 0,01 walau melebihi budget. Mode agresif demo atas perintah Junes: bebas buka posisi, posisi dibuka saat START searah voting semua indikator (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI, Williams %R, ROC, Ichimoku, Donchian, VWAP, SAR, ATR, tren M5), tanpa pullback/sesi/cooldown. SL/TP TETAP: SL 1,5×ATR, TP RR 1,5. Halt katastrofe 10%/hari, maks 50 entry/hari, tanpa martingale/grid. Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -119,12 +119,12 @@ async function state(){try{
  $('equity').textContent='Rp'+fmt(eq,0);$('equity').className='v '+(eq>=(s.start_equity||0)?'pos':'neg');
  const dp=sn.day_pnl_pct!=null?sn.day_pnl_pct:(eq-s.day_start_equity)/s.day_start_equity*100;
  $('daypnl').textContent=(dp>=0?'+':'')+fmt(dp)+'% equity';$('daypnl').className='v '+(dp>=0?'pos':'neg');
- $('q-bot').innerHTML=sn.paused?'<span class="bad">PAUSE</span>':sn.in_session?'<span class="ok">Jalan · sesi aktif</span>':'<span class="bad">Jalan · di luar sesi</span>';
+ $('q-bot').innerHTML=sn.paused?'<span class="bad">PAUSE</span>':'<span class="ok">Jalan · agresif demo</span>';
  $('q-pos').textContent=s.position?s.position.side.toUpperCase()+' @ '+fmt(s.position.entry):'Tidak ada posisi';
- $('q-halt').textContent=sn.halted?'HALT rugi 2% kena':'Halt 2% belum kena · entry '+(sn.entries_today??s.entries_today)+'/8';
+ $('q-halt').textContent=sn.halted?'HALT katastrofe 10% kena':'Halt 10% belum kena · entry '+(sn.entries_today??s.entries_today)+'/50';
  $('q-why').textContent=s.position?'Posisi terbuka, menunggu SL/TP':(sn.main_reason||'Menunggu sinyal');
- $('position').textContent=s.position?s.position.side.toUpperCase()+' @ '+fmt(s.position.entry)+' · SL '+fmt(s.position.sl)+' · TP '+fmt(s.position.tp)+' · lot min 0,01 (risk diabaikan)':'Tidak ada — menunggu sinyal';
- if(sn.trend)$('indicators').textContent=sn.trend.toUpperCase()+' · RSI '+sn.rsi+' · ATR '+sn.atr+(sn.source?' · '+sn.source:'');
+ $('position').textContent=s.position?s.position.side.toUpperCase()+' @ '+fmt(s.position.entry)+' · SL '+fmt(s.position.sl)+' · TP '+fmt(s.position.tp)+' · lot min 0,01 (risk diabaikan)':'Tidak ada — dibuka saat START/run berikut';
+ if(sn.trend){const ind=sn.indicators||{};$('indicators').textContent=(ind.score!=null?'Vote '+(ind.score>0?'+':'')+ind.score+'/'+ind.total+' · ':'')+sn.trend.toUpperCase()+' · RSI '+sn.rsi+' · ATR '+sn.atr+(ind.macd_hist!=null?' · MACD '+ind.macd_hist+' · Stoch '+ind.stochastic+' · ADX '+ind.adx:'')+(sn.source?' · '+sn.source:'');}
  if(!liveOk&&sn.price)$('price').textContent='$'+fmt(sn.price);
  if(sn.reasons)$('checklist').innerHTML=sn.reasons.map(r=>'<li><span class="dot '+(r.ok?'y':'n')+'">'+(r.ok?'✓':'!')+'</span><span class="'+(r.ok?'':'bad')+'">'+r.label+'</span></li>').join('');
  if(s.trades&&s.trades.length)$('trades').innerHTML='<table><tr><th>Waktu</th><th>Side</th><th>Entry</th><th>Exit</th><th>Alasan</th><th>P/L</th></tr>'+
