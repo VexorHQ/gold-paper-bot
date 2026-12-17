@@ -6,9 +6,10 @@ AGGRESSIVE DEMO mode (Junes 17 Dec 2026): bebas buka posisi, target
 agresif, buka posisi saat START, pakai semua teknik/indikator sebagai
 voting arah (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI,
 Williams %R, ROC, Ichimoku, Donchian, VWAP, Parabolic SAR, ATR, tren
-M5). SL/TP TETAP: SL 1.5xATR, TP RR1.5, breakeven 1R, time-exit 45m.
+M5). SL/TP TETAP: SL 2xATR, TP RR1.5, breakeven 0.8R, time-exit 45m.
 Risk cap diabaikan untuk demo (lot minimum 0.01 selalu diizinkan),
-maks 50 entry/hari, halt katastrofe -10%/hari, tanpa cooldown/sesi.
+maks 50 entry/hari, halt katastrofe -10%/hari. Gate entry longgar
+(vote |score|>=2/16, RSI 45-75 long / 25-55 short, cooldown SL 1m).
 State in state.json next to this file. Prints one JSON line summary.
 Cron runs every 5m, so each run replays every new completed 1m bar
 (entry + SL/TP/BE/time management per bar), not just the last bar."""
@@ -27,6 +28,10 @@ SOURCE = "biquote"
 RISK_PCT = 0.005
 MAX_ENTRIES = 50
 HALT_PCT = 0.10
+VOTE_MIN = 2          # loosened 17 Dec: was 6/16, waited too long
+SL_COOLDOWN_SEC = 60  # loosened 17 Dec: was 600s after SL
+RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
+RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 
 def fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -195,7 +200,7 @@ def close_position(st, events, exit_px, reason, when_ts):
     st["trades"].append({**pos, "exit": exit_px, "reason": reason,
                          "pnl": round(pnl, 2),
                          "closed": datetime.fromtimestamp(when_ts, timezone.utc).isoformat()})
-    st["cooldown_until"] = when_ts + 600 if reason == "SL" else 0  # 10m cooldown after SL (loss audit 17 Dec)
+    st["cooldown_until"] = when_ts + SL_COOLDOWN_SEC if reason == "SL" else 0
     events.append(f"closed {pos['side']} {reason} pnl {pnl:+.2f}")
     st["position"] = None
 
@@ -206,6 +211,18 @@ def process(st, cs, price, now_ts, m5=()):
     new bars via high/low, SL before TP when both are touched."""
     closes = [c[4] for c in cs]
     e20 = ema(closes, 20); r = rsi(closes); a = atr(cs)
+    if st.get("cooldown_until", 0) > now_ts + SL_COOLDOWN_SEC:
+        # State written before the gate was loosened may carry the old
+        # 10-minute SL cooldown; cap it at last SL close + 1 minute.
+        cap = now_ts + SL_COOLDOWN_SEC
+        for tr in reversed(st.get("trades", [])):
+            if tr.get("reason") == "SL" and tr.get("closed"):
+                try:
+                    cap = datetime.fromisoformat(tr["closed"]).timestamp() + SL_COOLDOWN_SEC
+                except Exception:
+                    pass
+                break
+        st["cooldown_until"] = min(st["cooldown_until"], cap)
     events = []; signal = "none"
     if st["last_bar"]:
         todo = [i for i, c in enumerate(cs) if c[0] > st["last_bar"]]
@@ -237,9 +254,9 @@ def process(st, cs, price, now_ts, m5=()):
         # below; in-loop entry uses trend/EMA/RSI momentum.
         trend = trend_at(m5, t, cl)
         sig = "none"
-        if (trend == "up" or (trend == "flat" and cl > e20[i])) and cl > e20[i] and 50 <= r[i] < 68:
+        if (trend == "up" or (trend == "flat" and cl > e20[i])) and cl > e20[i] and RSI_LONG_MIN <= r[i] < RSI_LONG_MAX:
             sig = "long"
-        elif (trend == "down" or (trend == "flat" and cl < e20[i])) and cl < e20[i] and 32 < r[i] <= 50:
+        elif (trend == "down" or (trend == "flat" and cl < e20[i])) and cl < e20[i] and RSI_SHORT_MIN < r[i] <= RSI_SHORT_MAX:
             sig = "short"
         if i == todo[-1]:
             signal = sig
@@ -272,7 +289,7 @@ def process(st, cs, price, now_ts, m5=()):
     daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
     fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60
     if (not st["position"] and bot_enabled() and fresh and a[-1] > 0
-            and abs(ind_score) >= 6 and now_ts >= st.get("cooldown_until",0)
+            and abs(ind_score) >= VOTE_MIN and now_ts >= st.get("cooldown_until",0)
             and st["entries_today"] < MAX_ENTRIES and daily_pnl_pct > -HALT_PCT):
         d = 1 if ind_dir == "long" else -1
         entry = price + d * SPREAD / 2
@@ -332,8 +349,8 @@ def process(st, cs, price, now_ts, m5=()):
       ("mode","Mode agresif demo — bebas buka posisi",True),
       ("pause","Bot START (tidak di-stop)",not sn["paused"]),
       ("halt","Belum kena halt katastrofe 10%",not sn["halted"]),
-      ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)}",bool(ind)),
-      ("sltp","SL 1,5×ATR + TP RR 1,5 terpasang",True),
+      ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} (gate |score|>={VOTE_MIN})",abs(ind.get('score',0))>=VOTE_MIN),
+      ("sltp","SL 2×ATR + TP RR 1,5 terpasang",True),
       ("posisi","Posisi terbuka" if st["position"] else "Flat — buka posisi saat START/run berikut",True),
       ("kuota",f"Kuota entry hari ini ({st['entries_today']}/{MAX_ENTRIES})",st["entries_today"]<MAX_ENTRIES),
     ]
