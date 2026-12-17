@@ -242,9 +242,12 @@ def process(st, cs, price, now_ts, m5=()):
             hit_sl = lo <= pos["sl"] if d > 0 else hi >= pos["sl"]
             hit_tp = hi >= pos["tp"] if d > 0 else lo <= pos["tp"]
             if hit_sl:
-                close_position(st, events, pos["sl"], "SL", bar_end); pos = None
+                # Gap through SL fills at the bar open, not at SL price.
+                fill = min(op, pos["sl"]) if d > 0 else max(op, pos["sl"])
+                close_position(st, events, fill, "SL", bar_end); pos = None
             elif hit_tp:
-                close_position(st, events, pos["tp"], "TP", bar_end); pos = None
+                fill = max(op, pos["tp"]) if d > 0 else min(op, pos["tp"])
+                close_position(st, events, fill, "TP", bar_end); pos = None
             elif bar_end - pos["opened"] >= TIME_EXIT_SEC:
                 close_position(st, events, cl, "time", bar_end); pos = None
         # --- entry signal on this bar ---
@@ -277,7 +280,8 @@ def process(st, cs, price, now_ts, m5=()):
             # oz; equity IDR. Junes 17 Dec 2026 "Abaikan risk": floor at
             # 1 oz = demo min lot 0.01, even if above the 0.5% budget,
             # so paper PnL matches the demo position actually opened.
-            units = max(1.0, (st["equity"] * RISK_PCT) / (dist * FX))
+            _lots = max(0.01, int(((st["equity"] * RISK_PCT) / (dist * 100.0 * FX)) / 0.01) * 0.01)
+            units = round(_lots, 2) * 100.0  # oz, exactly the demo lot
             st["position"] = {"side": sig, "entry": entry,
                               "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
                               "risk_dist": dist, "units": units, "be": False,
@@ -296,13 +300,15 @@ def process(st, cs, price, now_ts, m5=()):
     daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
     fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60
     extended = a[-1] > 0 and abs(price - e20[-1]) > EXT_MAX_ATR * a[-1]
-    if (not st["position"] and bot_enabled() and fresh and a[-1] > 0 and not extended
+    rsi_ok = (RSI_LONG_MIN <= r[-1] < RSI_LONG_MAX) if ind_dir == "long" else (RSI_SHORT_MIN < r[-1] <= RSI_SHORT_MAX)
+    if (not st["position"] and bot_enabled() and fresh and a[-1] > 0 and not extended and rsi_ok
             and abs(ind_score) >= VOTE_MIN and now_ts >= st.get("cooldown_until",0)
             and st["entries_today"] < MAX_ENTRIES and daily_pnl_pct > -HALT_PCT):
         d = 1 if ind_dir == "long" else -1
         entry = price + d * SPREAD / 2
         dist = 2.0 * a[-1]
-        units = max(1.0, (st["equity"] * RISK_PCT) / (dist * FX))
+        _lots = max(0.01, int(((st["equity"] * RISK_PCT) / (dist * 100.0 * FX)) / 0.01) * 0.01)
+        units = round(_lots, 2) * 100.0
         st["position"] = {"side": ind_dir, "entry": entry,
                           "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
                           "risk_dist": dist, "units": units, "be": False,
@@ -367,6 +373,8 @@ def process(st, cs, price, now_ts, m5=()):
                        else next((l for k,l,o in reasons if not o),
                                  "Flat + START — posisi dibuka run berikut"))
     st.pop("_indicators", None)
+    if len(st.get("trades", [])) > 500:
+        st["trades"] = st["trades"][-500:]
     return events, floating
 
 def main():
@@ -411,6 +419,8 @@ def main():
             cs = [tuple(c) for c in mk["candles_1m"] if c[0] + 60 <= time.time()]
             m5 = [tuple(c) for c in mk["candles_5m"]]
             price = float(mk["price"]); SOURCE = "Exness XAUUSDm"
+            if mk.get("spread"):
+                SPREAD = round(float(mk["spread"]), 3)
     except Exception:
         pass
     if cs is None:

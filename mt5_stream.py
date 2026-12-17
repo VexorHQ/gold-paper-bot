@@ -73,6 +73,8 @@ def main():
              "last_tick_ms": 0, "last_bid": None, "last_ask": None}
     seq = [0]
     last_sent = [0.0, None, None]  # time, bid, ask
+    pending = [None]  # newest tick held by the 50ms coalesce window
+    pending_timer = [None]
 
     def write_status():
         tmp = STATUS + ".tmp"
@@ -93,6 +95,17 @@ def main():
         if t.bid == last_sent[1] and t.ask == last_sent[2]:
             return
         if now - last_sent[0] < 0.05:
+            pending[0] = t  # trailing edge: send newest after window
+            if pending_timer[0] is None:
+                def _flush():
+                    pending_timer[0] = None
+                    pt, pending[0] = pending[0], None
+                    if pt is not None:
+                        last_sent[0] = 0.0
+                        on_tick(pt)
+                pending_timer[0] = threading.Timer(0.06, _flush)
+                pending_timer[0].daemon = True
+                pending_timer[0].start()
             return
         seq[0] += 1
         payload = json.dumps({

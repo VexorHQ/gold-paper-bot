@@ -24,7 +24,7 @@ fi
 if ! pgrep -f "mt5_stream.py" >/dev/null 2>&1; then
   nohup .venv/bin/python mt5_stream.py >> .stream.log 2>&1 9>&- &
 fi
-EXNESS_LIVE_ORDERS=1 timeout 120 .venv/bin/python exness_adapter.py all >> .adapter.log 2>&1 || python3 bot.py
+EXNESS_LIVE_ORDERS=1 timeout 60 .venv/bin/python exness_adapter.py all >> .adapter.log 2>&1 || python3 bot.py
 wait $CONTROL_PID 2>/dev/null || true
 echo "$(date -u +%FT%TZ) total_s=$(( $(date +%s) - T_START ))" >> .timing.log
 tail -n 200 .timing.log > .timing.tmp && mv .timing.tmp .timing.log

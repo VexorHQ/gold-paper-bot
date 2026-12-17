@@ -107,7 +107,8 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <script>
 const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
-let lastBid=null,lastAsk=null,stateAt=0,lastState=null,lastEx=null,lastSeq=0,lastMqttAt=0,prevShownBid=null,tickSeq=0,tickAt=0,tickCount=0,tickSession=null;
+let lastBid=null,lastAsk=null,stateAt=0,lastState=null,lastEx=null,lastSeq=0,lastMqttAt=0,lastDashAt=0,prevShownBid=null,tickSeq=0,tickAt=0,tickCount=0,tickSession=null,lastTickRecv=0;
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB';renderStatus()},1000);
 function renderStatus(){
  const age=lastEx&&lastEx.last_sync?Math.max(0,Math.round((Date.now()-Date.parse(lastEx.last_sync))/1000)):null;
@@ -124,18 +125,20 @@ function applyTick(t){
  if(!t||t.bid==null)return;
  if(t.session&&t.session!==tickSession){tickSession=t.session;tickSeq=0;} // daemon restarted: seq resets, accept again
  if(t.seq&&t.seq<=tickSeq&&!t.retained)return;
+ if(t.recv_ms&&t.recv_ms<lastTickRecv)return; // retained/old tick never overwrites newer
  if(t.seq)tickSeq=Math.max(tickSeq,t.seq);
- tickAt=Date.now();tickCount++;
+ if(t.recv_ms)lastTickRecv=Math.max(lastTickRecv,t.recv_ms);
+ tickAt=t.recv_ms?Math.min(Date.now(),t.recv_ms):Date.now();tickCount++;
  lastBid=t.bid;lastAsk=t.ask;
  const el=$('price');el.textContent=fmt(t.bid,3);
  if(prevShownBid!=null&&t.bid!==prevShownBid)el.className='price '+(t.bid>prevShownBid?'up':'dn');
  prevShownBid=t.bid;
  // Floating/equity from THIS MT5 tick + last MT5 account snapshot:
  // same formula MT5 uses (entry, lot, contract 100, fx snapshot).
- const x=lastEx,pos=x&&(x.positions_detail||[])[0];
+ const x=lastEx,poss=(x&&x.positions_detail)||[],pos=poss[0];
  if(x&&pos&&x.fx_usdidr_mt5){
-  const cur=pos.type==='BUY'?t.bid:t.ask,sign=pos.type==='BUY'?1:-1;
-  const profit=sign*(cur-pos.price_open)*pos.volume*100*x.fx_usdidr_mt5;
+  const cur=pos.type==='BUY'?t.bid:t.ask;
+  const profit=poss.reduce((sum,pp)=>sum+(pp.type==='BUY'?1:-1)*(((pp.type==='BUY'?t.bid:t.ask))-pp.price_open)*pp.volume*100*x.fx_usdidr_mt5,0);
   const equity=x.balance+(x.credit||0)+profit;
   $('pos-now').textContent=fmt(cur,3);
   $('pos-float').textContent=(profit>=0?'+':'')+'Rp'+fmt(profit,2);
@@ -163,19 +166,19 @@ function renderState(s){try{const sn=s.snapshot||{};
 function renderExness(x){try{
  const seq=x.sync_seq||(x.last_sync?Date.parse(x.last_sync):0); if(seq&&seq<=lastSeq)return; if(seq)lastSeq=seq;
  lastEx=x;
- $('ex-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span> · '+x.server+' · '+x.symbol:'<span class="bad">Tidak terhubung</span> · '+x.server;
+ $('ex-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span> · '+esc(x.server)+' · '+esc(x.symbol):'<span class="bad">Tidak terhubung</span> · '+esc(x.server);
  const cur=x.currency||'';
  $('ex-balance').textContent=fmt(x.balance,2)+' / '+fmt(x.equity,2)+' '+cur;
  $('ex-margin').textContent=fmt(x.margin,2)+' / '+fmt(x.free_margin,2)+' '+cur;
  $('equity').textContent='Rp'+fmt(x.equity,2);$('equity').className='v '+((x.profit||0)>=0?'pos':'neg');
  $('daypnl').textContent=((x.profit||0)>=0?'+':'')+'Rp'+fmt(x.profit||0,2);$('daypnl').className='v '+((x.profit||0)>=0?'pos':'neg');
- if(x.tick){lastBid=x.tick.bid;lastAsk=x.tick.ask;
+ if(x.tick&&Date.now()-tickAt>5000){lastBid=x.tick.bid;lastAsk=x.tick.ask;
   const el=$('price');el.textContent=fmt(x.tick.bid,3);
   if(prevShownBid!=null&&x.tick.bid!==prevShownBid)el.className='price '+(x.tick.bid>prevShownBid?'up':'dn');
   prevShownBid=x.tick.bid;}
  const pos=(x.positions_detail||[])[0];
  if(pos){
-  $('q-pos').textContent=pos.type+' '+fmt(pos.volume,2)+' @ '+fmt(pos.price_open,3);
+  $('q-pos').textContent=pos.type+' '+fmt(pos.volume,2)+' @ '+fmt(pos.price_open,3)+((x.positions_detail||[]).length>1?' · +'+(x.positions_detail.length-1)+' posisi lain':'');
   $('position').innerHTML='<span class="'+(pos.type==='BUY'?'pos':'neg')+'">'+pos.type+'</span> '+pos.symbol+' · #'+pos.ticket;
   $('pos-entry').textContent=fmt(pos.price_open,3);
   $('pos-now').textContent=fmt(pos.price_current,3);
@@ -237,15 +240,19 @@ $('btn-stop').onclick=()=>setBot(false);
 // the second MT5 sync finishes (no GitHub CDN lag).
 const DASH_TOPIC='goldscalper/vexor/dashboard/9f3ka7x2q8';
 const TICK_TOPIC='goldscalper/vexor/tick/9f3ka7x2q8';
+let mqttReconnectTimer=null;
 function mqttSubscribe(url){
  try{
   const ws=new WebSocket(url,'mqtt');ws.binaryType='arraybuffer';
-  let buf=new Uint8Array(0);
+  let buf=new Uint8Array(0),pingTimer=null;
+  const scheduleReconnect=()=>{if(pingTimer)clearInterval(pingTimer);if(mqttReconnectTimer)return;mqttReconnectTimer=setTimeout(()=>{mqttReconnectTimer=null;mqttSubscribe(url)},4000);};
   ws.onopen=()=>{const cid='gsd-'+Math.random().toString(36).slice(2,12);
    ws.send(mqttPacket(0x10,[...mqttStr('MQTT'),4,2,0,60,...mqttStr(cid)]));};
   ws.onmessage=ev=>{
    const d=new Uint8Array(ev.data);
-   if(d[0]>>4===2){ws.send(mqttPacket(0x82,[0,1,...mqttStr(DASH_TOPIC),0,...mqttStr(TICK_TOPIC),0]));return;}
+   if(d[0]>>4===2){ws.send(mqttPacket(0x82,[0,1,...mqttStr(DASH_TOPIC),0,...mqttStr(TICK_TOPIC),0]));
+    if(pingTimer)clearInterval(pingTimer);
+    pingTimer=setInterval(()=>{try{ws.send(mqttPacket(0xC0,[]))}catch(e){scheduleReconnect()}},25000);return;}
    const nb=new Uint8Array(buf.length+d.length);nb.set(buf);nb.set(d,buf.length);buf=nb;
    while(buf.length>=2){
     let mult=1,rl=0,i=1;
@@ -257,13 +264,13 @@ function mqttSubscribe(url){
      try{const topic=new TextDecoder().decode(body.slice(2,2+tlen));
       const msg=JSON.parse(new TextDecoder().decode(body.slice(2+tlen)));
       lastMqttAt=Date.now();
-      if(topic===TICK_TOPIC)applyTick(msg);else applyPayload(msg);
+      if(topic===TICK_TOPIC)applyTick(msg);else{lastDashAt=Date.now();applyPayload(msg);}
      }catch(e){}
     }
    }
   };
-  ws.onclose=()=>setTimeout(()=>mqttSubscribe(url),4000);
-  ws.onerror=()=>{try{ws.close()}catch(e){}};
+  ws.onclose=scheduleReconnect;
+  ws.onerror=()=>{try{ws.close()}catch(e){}scheduleReconnect();};
  }catch(e){setTimeout(()=>mqttSubscribe(url),5000);}
 }
 function applyPayload(d){
@@ -272,7 +279,7 @@ function applyPayload(d){
  if(d.state)renderState(d.state);
 }
 async function fresh(){
- if(Date.now()-lastMqttAt<40000)return; // MQTT stream is primary; GitHub is fallback only
+ if(Date.now()-lastDashAt<40000)return; // dashboard payload stream primary; tick alone does not prove state fresh
  try{
   const d=await(await fetch('https://api.github.com/repos/VexorHQ/gold-paper-bot/contents/dashboard.json?ref=state',{cache:'no-store',headers:{'Accept':'application/vnd.github.raw+json'}})).json();
   applyPayload(d);

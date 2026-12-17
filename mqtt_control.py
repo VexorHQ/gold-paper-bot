@@ -205,12 +205,19 @@ if __name__ == "__main__":
             val, host = read()
         except Exception as e:
             print(json.dumps({"ok": False, "error": str(e)})); sys.exit(0)
-        val = (val or "").split(":", 1)[0]
+        raw_val = val or ""
+        val = raw_val.split(":", 1)[0]
+        try: retained_ts = int(raw_val.split(":", 1)[1])
+        except Exception: retained_ts = 0
         if val in ("start", "stop"):
             enabled = val == "start"
             cur = {}
             try: cur = json.load(open(cpath))
             except Exception: pass
+            if retained_ts and int(cur.get("ts") or 0) > retained_ts:
+                print(json.dumps({"ok": True, "value": val, "broker": host,
+                                  "note": "stale retained ignored, newer control kept"}))
+                sys.exit(0)
             if cur.get("enabled") is not enabled:
                 json.dump({"enabled": enabled, "updated_by": "dashboard-mqtt",
                            "broker": host, "ts": int(time.time())},

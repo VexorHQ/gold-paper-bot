@@ -129,7 +129,8 @@ def capture_tick(c, wait=3.0):
         return None
     t = ticks[-1]
     return {"bid": t.bid, "ask": t.ask, "last": t.last,
-            "spread": round(t.ask - t.bid, 3), "timestamp": t.timestamp}
+            "spread": round(t.ask - t.bid, 3),
+            "timestamp": t.timestamp or int(time.time())}
 
 
 def position_detail(p):
@@ -160,15 +161,16 @@ def write_status(c, result):
             except Exception:
                 leverage = 0
         fx = None
-        try:
-            fx = float(json.load(open(STATE)).get("fx_usdidr") or 0) or None
-        except Exception:
-            fx = None
-        for pos in ([] if fx else positions):
+        for pos in positions:  # server-derived FX first (exact MT5)
             diff = (pos.price_current - pos.price_open) * (1 if pos.type == "BUY" else -1)
             if abs(diff) > 0.01 and pos.profit:
                 fx = abs(pos.profit / (diff * pos.volume * pos.contract_size))
                 break
+        if not fx:
+            try:
+                fx = float(json.load(open(STATE)).get("fx_usdidr") or 0) or None
+            except Exception:
+                fx = None
         margin = 0.0
         if leverage and fx:
             margin = sum(pos.volume * pos.contract_size * pos.price_current
@@ -203,8 +205,11 @@ def write_status(c, result):
             cache_age = time.time() - os.path.getmtime(EXNESS_STATUS)
         except Exception:
             pass
+        prev_tickets = sorted(d.get("ticket") for d in prev_status.get("positions_detail") or [])
+        cur_tickets = sorted(p.ticket for p in positions)
         if (prev_status.get("deals") is not None
                 and prev_status.get("positions") == len(positions)
+                and prev_tickets == cur_tickets
                 and cache_age < 300):
             deals = prev_status.get("deals") or []
             hist = None
@@ -303,8 +308,13 @@ def feed(c):
     m1 = conv(c.get_candles(SYMBOL, "M1", 300))
     m5 = conv(c.get_candles(SYMBOL, "M5", 288))
     acc = c.get_account_summary()
+    tick = capture_tick(c, wait=2.0)
     data = {"ts": int(time.time()), "source": "Exness XAUUSDm",
-            "price": m1[-1][4] if m1 else None, "candles_1m": m1,
+            "price": ((tick["bid"] + tick["ask"]) / 2 if tick
+                      else (m1[-1][4] if m1 else None)),
+            "spread": tick["spread"] if tick else None,
+            "bid": tick["bid"] if tick else None,
+            "ask": tick["ask"] if tick else None, "candles_1m": m1,
             "candles_5m": m5, "balance": acc.account.balance,
             "equity": acc.equity, "currency": acc.account.currency}
     tmp = MARKET + ".tmp"
@@ -351,6 +361,30 @@ def sync(c):
     if paper and not matching and stale_failed:
         events.append("skip open: stale position still open (anti-duplicate)")
     elif paper and not matching:
+        # If MT5 already closed this exact trade (SL/TP hit there first),
+        # reopening it would resurrect a dead trade. Check deal history.
+        closed_tag = False
+        try:
+            hist = c.get_history()
+            raw = hist[0] if isinstance(hist, tuple) else hist
+            closed_tag = any(getattr(d, "comment", "") == tag
+                             and getattr(d, "entry", "") == "OUT" for d in raw)
+        except Exception:
+            pass
+        tick = capture_tick(c, wait=2.0)
+        beyond = False
+        if tick:
+            mid = (tick["bid"] + tick["ask"]) / 2
+            beyond = (mid <= paper["sl"] or mid >= paper["tp"]) if paper["side"] == "long" \
+                else (mid >= paper["sl"] or mid <= paper["tp"])
+        if closed_tag:
+            events.append(f"skip reopen: {tag} already closed on MT5 (anti-resurrect)")
+            return {"mode": "sync-live-demo", "events": events,
+                    "paper_position": paper["side"], "real_positions": len(real)}
+        if beyond:
+            events.append("skip open: price already beyond SL/TP (stale paper entry)")
+            return {"mode": "sync-live-demo", "events": events,
+                    "paper_position": paper["side"], "real_positions": len(real)}
         dist = paper["risk_dist"]
         lots, budget = lots_for(c, st["equity"], dist, st.get("fx_usdidr", 16700.0))
         fn = c.buy if paper["side"] == "long" else c.sell
