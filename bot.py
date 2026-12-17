@@ -195,7 +195,7 @@ def trend_at(m5, t, cl):
 
 def close_position(st, events, exit_px, reason, when_ts):
     pos = st["position"]; d = 1 if pos["side"] == "long" else -1
-    pnl = ((exit_px - pos["entry"]) * d - SPREAD) * pos["units"] * FX
+    pnl = ((exit_px - pos["entry"]) * d - SPREAD/2) * pos["units"] * FX
     st["equity"] += pnl
     st["trades"].append({**pos, "exit": exit_px, "reason": reason,
                          "pnl": round(pnl, 2),
@@ -253,7 +253,7 @@ def process(st, cs, price, now_ts, m5=()):
         # cooldown gates. Full indicator vote decides forced START entry
         # below; in-loop entry uses trend/EMA/RSI momentum.
         trend = trend_at(m5, t, cl)
-        sig = "none"
+        sig = "none"; _vs = 0
         if (trend == "up" or (trend == "flat" and cl > e20[i])) and cl > e20[i] and RSI_LONG_MIN <= r[i] < RSI_LONG_MAX:
             sig = "long"
         elif (trend == "down" or (trend == "flat" and cl < e20[i])) and cl < e20[i] and RSI_SHORT_MIN < r[i] <= RSI_SHORT_MAX:
@@ -261,6 +261,10 @@ def process(st, cs, price, now_ts, m5=()):
         if i == todo[-1]:
             signal = sig
         daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
+        if sig != "none" and not st["position"] and i >= 60:
+            _vd, _vs, _ = indicator_vote(cs[:i+1], m5)
+            if _vd != sig or abs(_vs) < VOTE_MIN:
+                sig = "none"
         if (sig != "none" and not st["position"]
                 and st["entries_today"] < MAX_ENTRIES and daily_pnl_pct > -HALT_PCT
                 and a[i] > 0 and bot_enabled() and bar_end >= st.get("cooldown_until",0)):
@@ -274,7 +278,7 @@ def process(st, cs, price, now_ts, m5=()):
             st["position"] = {"side": sig, "entry": entry,
                               "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
                               "risk_dist": dist, "units": units, "be": False,
-                              "opened": bar_end,
+                              "opened": bar_end, "vote_score": _vs,
                               "opened_iso": datetime.fromtimestamp(bar_end, timezone.utc).isoformat()}
             st["entries_today"] += 1
             events.append(f"opened {sig} @ {entry:.2f} sl {entry-d*dist:.2f} tp {entry+d*1.5*dist:.2f}")
@@ -317,13 +321,13 @@ def process(st, cs, price, now_ts, m5=()):
     # halt katastrofe 10% realized+unrealized: close + block
     if st["position"]:
         p0=st["position"]; d0=1 if p0["side"]=="long" else -1
-        fl0=((price-p0["entry"])*d0-SPREAD)*p0["units"]*FX
+        fl0=((price-p0["entry"])*d0-SPREAD/2)*p0["units"]*FX
         if (st["equity"]+fl0-st["day_start_equity"])/st["day_start_equity"] <= -HALT_PCT:
             close_position(st, events, price, "halt", now_ts)
     floating = 0.0
     if st["position"]:
         p = st["position"]; d = 1 if p["side"] == "long" else -1
-        floating = ((price - p["entry"]) * d - SPREAD) * p["units"] * FX
+        floating = ((price - p["entry"]) * d - SPREAD/2) * p["units"] * FX
     now = datetime.fromtimestamp(now_ts, timezone.utc)
     st["snapshot"] = {
         "time": now.isoformat(), "price": price,
@@ -365,7 +369,7 @@ def main():
     global SPREAD, SOURCE, FX
     st = load_state()
     now = datetime.now(timezone.utc)
-    today = datetime.fromtimestamp(time.time()-20*3600, timezone.utc).strftime("%Y-%m-%d")
+    today = datetime.fromtimestamp(time.time()+4*3600, timezone.utc).strftime("%Y-%m-%d")  # day resets 03:00 WIB
     if st["day"] != today:
         st["day"] = today; st["day_start_equity"] = st["equity"]
         st["entries_today"] = 0
@@ -386,6 +390,13 @@ def main():
             st["currency"] = "IDR"; st["rebased_at"] = now.isoformat()
         elif not st["position"] and abs(bal - st["start_equity"]) > 0.01 and not st["trades"]:
             st["equity"] = st["start_equity"] = st["day_start_equity"] = bal
+        elif not st["position"] and ex.get("positions", 1) == 0:
+            # Paper PnL drifts from MT5 fills/spread; anchor to real
+            # demo balance whenever both sides are flat.
+            delta = bal - st["equity"]
+            if abs(delta) > 0.01:
+                st["equity"] = bal
+                st["day_start_equity"] += delta
     except Exception:
         pass
     # Primary data: latest Exness XAUUSDm candles; fallback biquote

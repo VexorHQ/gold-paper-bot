@@ -202,26 +202,37 @@ localStorage.removeItem('gs_github_token');
 function renderControl(msg){
  $('btn-start').disabled=botEnabled;
  $('btn-stop').disabled=!botEnabled;
- $('control-status').innerHTML=(botEnabled?'<span class="ok">● BOT START</span>':'<span class="neg">● BOT STOP</span>')+' · '+(msg||'Tanpa token: tap tombol, perintah tersalin, tempel & kirim ke chat asisten. STOP = tidak entry baru; posisi terbuka tetap dikelola SL/TP.');
+ $('control-status').innerHTML=(botEnabled?'<span class="ok">● BOT START</span>':'<span class="neg">● BOT STOP</span>')+' · '+(msg||'Klik STOP = bot stop entry baru maks ±1 menit, langsung tanpa token. Posisi terbuka tetap dikelola SL/TP.');
 }
 async function controlState(){try{
  const c=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/control.json?t='+Date.now(),{cache:'no-store'})).json();
  botEnabled=c.enabled!==false;renderControl();
 }catch(e){renderControl('Status kontrol gagal dimuat.')}}
+// Direct START/STOP: publish retained MQTT (WSS) to all brokers;
+// bot reads newest retained value each run (<=1 min), no token.
+const MQTT_BROKERS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt','wss://test.mosquitto.org:8081/mqtt'];
+const MQTT_TOPIC='goldscalper/vexor/control/9f3ka7x2q8';
+function mqttPacket(type,payload){let rl=[];let n=payload.length;do{let d=n%128;n=Math.floor(n/128);if(n>0)d|=0x80;rl.push(d)}while(n>0);return new Uint8Array([type,...rl,...payload])}
+function mqttStr(str){const b=new TextEncoder().encode(str);return [b.length>>8,b.length&255,...b]}
+function mqttPublish(url,value){return new Promise((resolve,reject)=>{
+ const ws=new WebSocket(url,'mqtt');ws.binaryType='arraybuffer';
+ const to=setTimeout(()=>{try{ws.close()}catch(e){}reject(new Error('timeout'))},8000);
+ ws.onopen=()=>{const cid='gs-'+Math.random().toString(36).slice(2,12);
+  ws.send(mqttPacket(0x10,[...mqttStr('MQTT'),4,2,0,30,...mqttStr(cid)]))};
+ ws.onmessage=ev=>{const d=new Uint8Array(ev.data);
+  if(d[0]>>4===2){ // CONNACK -> PUBLISH retained QoS0
+   ws.send(mqttPacket(0x31,[...mqttStr(MQTT_TOPIC),...new TextEncoder().encode(value)]));
+   setTimeout(()=>{clearTimeout(to);try{ws.send(mqttPacket(0xE0,[]));ws.close()}catch(e){}resolve(url)},400);}};
+ ws.onerror=()=>{clearTimeout(to);reject(new Error('ws error'))};
+})}
 async function setBot(enabled){
  if(!enabled&&!confirm('STOP bot? Tidak ada entry baru. Posisi terbuka tetap dikelola SL/TP.'))return;
- const cmd=enabled?'START BOT':'STOP BOT';
- let copied=false;
- try{await navigator.clipboard.writeText(cmd);copied=true}catch(e){}
- if(!copied){
-  const ta=document.createElement('textarea');ta.value=cmd;ta.style.position='fixed';ta.style.opacity='0';
-  document.body.appendChild(ta);ta.select();
-  try{copied=document.execCommand('copy')}catch(e){}
-  ta.remove();
- }
- renderControl(copied
-  ?('Perintah "'+cmd+'" tersalin. Tempel & kirim ke chat asisten — bot menerapkan maks ±1 menit setelah diterima. Tanpa token.')
-  :('Kirim "'+cmd+'" ke chat asisten — bot menerapkan maks ±1 menit setelah diterima. Tanpa token.'));
+ const value=(enabled?'start':'stop')+':'+Math.floor(Date.now()/1000);
+ renderControl('Mengirim perintah '+(enabled?'START':'STOP')+'…');
+ const res=await Promise.allSettled(MQTT_BROKERS.map(u=>mqttPublish(u,value)));
+ const ok=res.filter(r=>r.status==='fulfilled').length;
+ if(ok){botEnabled=enabled;renderControl('Perintah '+(enabled?'START':'STOP')+' terkirim langsung ('+ok+'/3 broker). Bot menerapkan maks ±1 menit. Tanpa token.');}
+ else renderControl('Gagal kirim langsung. Kirim "'+(enabled?'START BOT':'STOP BOT')+'" ke chat asisten.');
 }
 $('btn-start').onclick=()=>setBot(true);
 $('btn-stop').onclick=()=>setBot(false);

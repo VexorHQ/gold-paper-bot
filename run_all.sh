@@ -5,7 +5,9 @@ set -u
 cd ~/workspace/gold-paper-bot || exit 1
 exec 9>.run_all.lock
 flock -n 9 || { echo "already running"; exit 0; }
+git checkout -q -- control.json 2>/dev/null || true
 git pull --ff-only -q 2>/dev/null || true
+timeout 45 python3 mqtt_control.py sync >/dev/null 2>&1 || true
 if ! (exec 3<>/dev/tcp/127.0.0.1/18080) 2>/dev/null; then
   nohup python3 ~/workspace/mt5-exness/proxy_fwd.py > ~/workspace/mt5-exness/proxy_fwd.log 2>&1 9>&- &
   sleep 2

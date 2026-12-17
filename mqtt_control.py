@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Direct START/STOP control via public MQTT retained message.
+
+Dashboard (browser) publishes retained 'start'/'stop' over MQTT-over-WSS;
+this module reads the retained value each bot run through the VM egress
+proxy (HTTP CONNECT -> TLS -> WebSocket -> MQTT 3.1.1), stdlib only.
+No token for the user; topic carries an unguessable suffix.
+"""
+import base64, hashlib, json, os, socket, ssl, struct, sys, time
+from urllib.parse import urlparse, unquote
+
+TOPIC = "goldscalper/vexor/control/9f3ka7x2q8"
+BROKERS = [("broker.hivemq.com", 8884, "/mqtt"),
+           ("broker.emqx.io", 8084, "/mqtt"),
+           ("test.mosquitto.org", 8081, "/mqtt")]
+
+def _rl(n):
+    out = b""
+    while True:
+        d = n % 128; n //= 128
+        out += bytes([d | (0x80 if n else 0)])
+        if not n: return out
+
+def _str(s):
+    b = s.encode(); return struct.pack(">H", len(b)) + b
+
+def _packet(ptype, payload):
+    return bytes([ptype]) + _rl(len(payload)) + payload
+
+class WS:
+    def __init__(self, host, port, path):
+        proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY")
+        if proxy:
+            p = urlparse(proxy)
+            sock = socket.create_connection((p.hostname, p.port or 3128), timeout=10)
+            auth = ""
+            if p.username:
+                cred = base64.b64encode(f"{unquote(p.username)}:{unquote(p.password or '')}".encode()).decode()
+                auth = f"Proxy-Authorization: Basic {cred}\r\n"
+            sock.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n{auth}\r\n".encode())
+            resp = b""
+            while b"\r\n\r\n" not in resp:
+                chunk = sock.recv(4096)
+                if not chunk: raise IOError("proxy closed")
+                resp += chunk
+            if b" 200" not in resp.split(b"\r\n")[0]:
+                raise IOError("proxy CONNECT failed: " + resp.split(b"\r\n")[0].decode(errors="replace"))
+            self.buf = resp.split(b"\r\n\r\n", 1)[1]
+        else:
+            sock = socket.create_connection((host, port), timeout=10)
+            self.buf = b""
+        ctx = ssl.create_default_context()
+        self.sock = ctx.wrap_socket(sock, server_hostname=host)
+        self.sock.settimeout(10)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\n"
+                           "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                           f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+                           "Sec-WebSocket-Protocol: mqtt\r\n\r\n").encode())
+        resp = self.buf
+        while b"\r\n\r\n" not in resp:
+            chunk = self.sock.recv(4096)
+            if not chunk: raise IOError("ws closed")
+            resp += chunk
+        if b" 101" not in resp.split(b"\r\n")[0]:
+            raise IOError("ws upgrade failed: " + resp.split(b"\r\n")[0].decode(errors="replace"))
+        self.buf = resp.split(b"\r\n\r\n", 1)[1]
+
+    def send(self, data):
+        mask = os.urandom(4)
+        n = len(data)
+        hdr = bytearray([0x82])
+        if n < 126: hdr.append(0x80 | n)
+        elif n < 65536: hdr.append(0x80 | 126); hdr += struct.pack(">H", n)
+        else: hdr.append(0x80 | 127); hdr += struct.pack(">Q", n)
+        hdr += mask
+        self.sock.sendall(bytes(hdr) + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(4096)
+            if not chunk: raise IOError("ws closed")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def recv(self):
+        payload = b""
+        while True:
+            h = self._read(2)
+            fin, op = h[0] & 0x80, h[0] & 0x0F
+            n = h[1] & 0x7F
+            if n == 126: n = struct.unpack(">H", self._read(2))[0]
+            elif n == 127: n = struct.unpack(">Q", self._read(8))[0]
+            data = self._read(n)
+            if op == 9:  # ping -> pong
+                mask = os.urandom(4)
+                self.sock.sendall(bytes([0x8A, 0x80 | len(data)]) + mask +
+                                  bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+                continue
+            payload += data
+            if fin: return payload
+
+def _connect(ws):
+    cid = "gs-" + hashlib.md5(str(time.time()).encode()).hexdigest()[:10]
+    ws.send(_packet(0x10, _str("MQTT") + bytes([4, 0x02]) + struct.pack(">H", 30) + _str(cid)))
+    pkt = ws.recv()
+    if not pkt or pkt[0] >> 4 != 2 or pkt[-1] != 0:
+        raise IOError("MQTT CONNACK failed")
+
+def publish(value, topic=TOPIC):
+    if ":" not in value:
+        value = f"{value}:{int(time.time())}"
+    ok, last = [], None
+    for host, port, path in BROKERS:
+        try:
+            ws = WS(host, port, path); _connect(ws)
+            ws.send(_packet(0x31, _str(topic) + value.encode()))  # QoS0 retained
+            time.sleep(0.5)
+            ws.send(_packet(0xE0, b""))
+            ok.append(host)
+        except Exception as e:
+            last = e
+    if ok:
+        return ",".join(ok)
+    raise IOError(f"publish failed: {last}")
+
+def read(topic=TOPIC, wait=6):
+    last = None; found = []
+    for host, port, path in BROKERS:
+        try:
+            ws = WS(host, port, path); _connect(ws)
+            ws.send(_packet(0x82, struct.pack(">H", 1) + _str(topic) + b"\x00"))
+            ws.sock.settimeout(wait)
+            deadline = time.time() + wait
+            buf = b""
+            while time.time() < deadline:
+                try: buf += ws.recv()
+                except Exception: break
+                # parse MQTT packets in buf
+                while len(buf) >= 2:
+                    mult, rl, i = 1, 0, 1
+                    while i < len(buf):
+                        rl += (buf[i] & 0x7F) * mult; mult *= 128; i += 1
+                        if not buf[i-1] & 0x80: break
+                    if len(buf) < i + rl: break
+                    pkt, buf = buf[:i+rl], buf[i+rl:]
+                    if pkt[0] >> 4 == 3:
+                        body = pkt[i:]
+                        tlen = struct.unpack(">H", body[:2])[0]
+                        found.append((body[2+tlen:].decode(errors="replace"), host)); break
+        except Exception as e:
+            last = e
+    if found:
+        def ts_of(v):
+            try: return int(v.split(":", 1)[1])
+            except Exception: return 0
+        return max(found, key=lambda x: ts_of(x[0]))
+    if last is None:
+        return None, BROKERS[0][0]
+    raise IOError(f"read failed: {last}")
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "read"
+    if cmd == "publish":
+        print("published via", publish(sys.argv[2]))
+    elif cmd == "sync":
+        # Apply retained control to control.json; print result JSON.
+        here = os.path.dirname(os.path.abspath(__file__))
+        cpath = os.path.join(here, "control.json")
+        try:
+            val, host = read()
+        except Exception as e:
+            print(json.dumps({"ok": False, "error": str(e)})); sys.exit(0)
+        val = (val or "").split(":", 1)[0]
+        if val in ("start", "stop"):
+            enabled = val == "start"
+            cur = {}
+            try: cur = json.load(open(cpath))
+            except Exception: pass
+            if cur.get("enabled") is not enabled:
+                json.dump({"enabled": enabled, "updated_by": "dashboard-mqtt",
+                           "broker": host, "ts": int(time.time())},
+                          open(cpath, "w"), indent=2)
+            print(json.dumps({"ok": True, "value": val, "broker": host}))
+        else:
+            print(json.dumps({"ok": True, "value": val, "broker": host, "note": "no retained control"}))
+    else:
+        print(read())

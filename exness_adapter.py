@@ -275,16 +275,33 @@ def sync(c):
     gs = [p for p in real if str(getattr(p, "comment", "")).startswith("GS-")]
     tag = f"GS-{int(paper['opened'])}" if paper else None
     matching = [p for p in gs if p.comment == tag]
-    stale = [p for p in gs if p.comment != tag]
+    if paper and not matching:
+        # Comment can be lost/rewritten by server; a same-direction
+        # position with (near) identical SL/TP IS the mirror — opening
+        # another one stacks duplicates (seen 17 Dec: 3 shorts).
+        want = "BUY" if paper["side"] == "long" else "SELL"
+        matching = [p for p in real if p.type == want
+                    and abs((p.sl or 0) - round(paper["sl"], 2)) < 0.05
+                    and abs((p.tp or 0) - round(paper["tp"], 2)) < 0.05]
+    stale = [p for p in gs if p not in matching]
+    if len(matching) > 1:
+        stale += matching[1:]; matching = matching[:1]
     events = []
     # A leftover GS position from an earlier paper trade is NOT "in sync":
     # close it, otherwise the current paper position never mirrors and the
     # dashboard (paper) disagrees with MT5. Manual (non-GS) positions are
     # left untouched.
+    stale_failed = False
     for p in stale:
-        res = c.close_position(SYMBOL, p.ticket, pos_type=p.type or "BUY")
-        events.append(f"closed stale demo ticket {p.ticket} ({p.comment}): {res}")
-    if paper and not matching:
+        try:
+            res = c.close_position(SYMBOL, p.ticket, pos_type=p.type or "BUY")
+            events.append(f"closed stale demo ticket {p.ticket} ({p.comment}): {res}")
+        except Exception as e:
+            stale_failed = True
+            events.append(f"stale close failed {p.ticket}: {e}")
+    if paper and not matching and stale_failed:
+        events.append("skip open: stale position still open (anti-duplicate)")
+    elif paper and not matching:
         dist = paper["risk_dist"]
         lots, budget = lots_for(c, st["equity"], dist, st.get("fx_usdidr", 16700.0))
         fn = c.buy if paper["side"] == "long" else c.sell
@@ -293,9 +310,10 @@ def sync(c):
         events.append(f"opened demo {paper['side']} {lots} lot sl {paper['sl']:.2f} tp {paper['tp']:.2f} (risk cap ignored per Junes, budget Rp{budget:,.0f}): {res}")
     elif paper and matching:
         p = matching[0]
-        if abs((p.sl or 0) - round(paper["sl"], 2)) > 0.005 or abs((p.tp or 0) - round(paper["tp"], 2)) > 0.005:
+        want_sl = round(p.price_open, 2) if paper.get("be") else round(paper["sl"], 2)
+        if abs((p.sl or 0) - want_sl) > 0.005 or abs((p.tp or 0) - round(paper["tp"], 2)) > 0.005:
             try:
-                c.modify_sl_tp(SYMBOL, p.ticket, sl=round(paper["sl"], 2),
+                c.modify_sl_tp(SYMBOL, p.ticket, sl=want_sl,
                                tp=round(paper["tp"], 2))
                 events.append("SL/TP synced to MT5")
             except Exception as e:
