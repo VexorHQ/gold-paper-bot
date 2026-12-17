@@ -20,6 +20,7 @@ if [ ! -d "$WT/.git" ] && [ ! -f "$WT/.git" ]; then
   git worktree add -q "$WT" state 2>/dev/null || git worktree add -q -b state "$WT" origin/state 2>/dev/null || true
 fi
 if [ -d "$WT" ]; then
+  git -C "$WT" checkout -q state 2>/dev/null || git -C "$WT" checkout -q -B state 2>/dev/null || true
   cp state.json exness.json dashboard.json "$WT"/ 2>/dev/null || true
   if ! git -C "$WT" diff --quiet -- state.json exness.json dashboard.json; then
     git -C "$WT" add state.json exness.json dashboard.json
