@@ -7,8 +7,10 @@ Modes:
         With MT5_PASSWORD env set, saves a token session (0600, never
         the password) so later runs need no password.
   sync  mirror paper bot state.json position onto the demo account:
-        open when paper opens (risk 0.5% equity, min-lot skip if it
-        exceeds risk budget), close when paper closes, move SL to
+        open when paper opens (risk 0.5% equity target, but Junes
+        17 Dec 2026: ignore the risk cap for demo — always allow the
+        0.01 min lot even if it exceeds the budget), close when paper
+        closes, move SL to
         breakeven when paper does. Idempotent: checks real positions
         first, comment tag GS-<opened_ts> prevents duplicates.
         Requires EXNESS_LIVE_ORDERS=1 (Junes ACC 17 Dec 2026).
@@ -97,13 +99,13 @@ def info(c):
 
 
 def lots_for(c, equity, dist, fx=16700.0):
-    """Equity IDR; XAUUSDm 1 lot=100oz, $1 move=$100/lot=fx*100 IDR."""
+    """Equity IDR; XAUUSDm 1 lot=100oz, $1 move=$100/lot=fx*100 IDR.
+    Junes 17 Dec 2026 "Abaikan risk": demo entry is always allowed at
+    the 0.01 min lot, even when that exceeds the 0.5% risk budget."""
     budget = equity * RISK_PCT
     raw = budget / (dist * 100.0 * fx)
     lots = int(raw / 0.01) * 0.01
-    if lots < 0.01:
-        return 0.0, budget
-    return round(lots, 2), budget
+    return round(max(lots, 0.01), 2), budget
 
 
 def write_status(c, result):
@@ -171,14 +173,11 @@ def sync(c):
     if paper and not real:
         dist = paper["risk_dist"]
         lots, budget = lots_for(c, st["equity"], dist, st.get("fx_usdidr", 16700.0))
-        if lots <= 0:
-            events.append(f"skip min-lot: budget risk Rp{budget:,.0f} < lot minimum 0,01")
-        else:
-            tag = f"GS-{int(paper['opened'])}"
-            fn = c.buy if paper["side"] == "long" else c.sell
-            res = fn(SYMBOL, lots, sl=round(paper["sl"], 2),
-                     tp=round(paper["tp"], 2), comment=tag)
-            events.append(f"opened demo {paper['side']} {lots} lot sl {paper['sl']:.2f} tp {paper['tp']:.2f}: {res}")
+        tag = f"GS-{int(paper['opened'])}"
+        fn = c.buy if paper["side"] == "long" else c.sell
+        res = fn(SYMBOL, lots, sl=round(paper["sl"], 2),
+                 tp=round(paper["tp"], 2), comment=tag)
+        events.append(f"opened demo {paper['side']} {lots} lot sl {paper['sl']:.2f} tp {paper['tp']:.2f} (risk cap ignored per Junes, budget Rp{budget:,.0f}): {res}")
     elif paper and real:
         p = real[0]
         if paper.get("be"):

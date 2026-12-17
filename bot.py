@@ -175,7 +175,10 @@ def process(st, cs, price, now_ts, m5=()):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
             dist = 1.5 * a[i]
-            units = (st["equity"] * RISK_PCT) / (dist * FX)  # oz; equity IDR
+            # oz; equity IDR. Junes 17 Dec 2026 "Abaikan risk": floor at
+            # 1 oz = demo min lot 0.01, even if above the 0.5% budget,
+            # so paper PnL matches the demo position actually opened.
+            units = max(1.0, (st["equity"] * RISK_PCT) / (dist * FX))
             st["position"] = {"side": sig, "entry": entry,
                               "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
                               "risk_dist": dist, "units": units, "be": False,

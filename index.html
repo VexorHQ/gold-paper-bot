@@ -83,7 +83,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 
 <div class="card" id="riwayat" style="margin-top:12px"><b>Riwayat trade</b><div id="trades" class="sub" style="margin-top:8px">Belum ada trade.</div></div>
 
-<p class="warn">PAPER + DEMO EXNESS, bukan uang nyata dan bukan bukti profit. Posisi paper dimirror ke demo Exness; Modal bot mengikuti saldo demo terbaru (Rp5.000.000), risk 0,5% = Rp25.000/trade; lot minimum 0,01 bisa melebihi budget sehingga entry di-skip jujur. Sinyal dari candle Exness XAUUSDm terbaru tiap menit (fallback biquote berlabel), halt rugi 2%/hari, tanpa martingale/grid. Sinyal memang jarang (±29 trade/6 minggu backtest proxy lama). Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
+<p class="warn">PAPER + DEMO EXNESS, bukan uang nyata dan bukan bukti profit. Posisi paper dimirror ke demo Exness; Modal bot mengikuti saldo demo terbaru (Rp5.000.000), target risk 0,5% = Rp25.000/trade; atas perintah Junes batas risk diabaikan untuk demo — entry selalu diizinkan minimal lot 0,01 walau melebihi budget. Sinyal dari candle Exness XAUUSDm terbaru tiap menit (fallback biquote berlabel), halt rugi 2%/hari, tanpa martingale/grid. Sinyal memang jarang (±29 trade/6 minggu backtest proxy lama). Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -123,7 +123,7 @@ async function state(){try{
  $('q-pos').textContent=s.position?s.position.side.toUpperCase()+' @ '+fmt(s.position.entry):'Tidak ada posisi';
  $('q-halt').textContent=sn.halted?'HALT rugi 2% kena':'Halt 2% belum kena · entry '+(sn.entries_today??s.entries_today)+'/8';
  $('q-why').textContent=s.position?'Posisi terbuka, menunggu SL/TP':(sn.main_reason||'Menunggu sinyal');
- $('position').textContent=s.position?s.position.side.toUpperCase()+' @ '+fmt(s.position.entry)+' · SL '+fmt(s.position.sl)+' · TP '+fmt(s.position.tp)+' · risk 0,5% equity':'Tidak ada — menunggu sinyal';
+ $('position').textContent=s.position?s.position.side.toUpperCase()+' @ '+fmt(s.position.entry)+' · SL '+fmt(s.position.sl)+' · TP '+fmt(s.position.tp)+' · lot min 0,01 (risk diabaikan)':'Tidak ada — menunggu sinyal';
  if(sn.trend)$('indicators').textContent=sn.trend.toUpperCase()+' · RSI '+sn.rsi+' · ATR '+sn.atr+(sn.source?' · '+sn.source:'');
  if(!liveOk&&sn.price)$('price').textContent='$'+fmt(sn.price);
  if(sn.reasons)$('checklist').innerHTML=sn.reasons.map(r=>'<li><span class="dot '+(r.ok?'y':'n')+'">'+(r.ok?'✓':'!')+'</span><span class="'+(r.ok?'':'bad')+'">'+r.label+'</span></li>').join('');
