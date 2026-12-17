@@ -99,7 +99,7 @@ td:nth-child(1),th:nth-child(1){width:20%}td:nth-child(2),th:nth-child(2){width:
 .v,.k,.sub{overflow-wrap:anywhere}input{max-width:100%;font-size:16px}
 .warn{color:#707c8f;font-size:12px;line-height:1.65;margin-top:16px}
 .page{display:none}.page.active{display:flex;flex-direction:column}
-.page.active>*{animation:pagein .5s var(--ease) both}
+.page.active>*{animation:pagein .5s var(--ease) backwards}
 .page.active>*:nth-child(2){animation-delay:.05s}.page.active>*:nth-child(3){animation-delay:.10s}
 .page.active>*:nth-child(4){animation-delay:.15s}.page.active>*:nth-child(5){animation-delay:.20s}
 .page.active>*:nth-child(6){animation-delay:.25s}.page.active>*:nth-child(7){animation-delay:.30s}
@@ -127,15 +127,26 @@ td:nth-child(1),th:nth-child(1){width:20%}td:nth-child(2),th:nth-child(2){width:
 }
 
 /* ===== 3D future layer ===== */
-main{perspective:1200px}
-.hero{transform-style:preserve-3d;will-change:transform;transition:transform .45s var(--ease)}
-.hero .sym,.hero .price,.hero #spark,.hero .chips,.hero .meter,.hero .meterlbl,.hero #updated{transform:translateZ(34px)}
-.hero .price{transform:translateZ(52px)}
-.hero .orb{position:absolute;right:-34px;top:-44px;width:170px;height:170px;border-radius:50%;pointer-events:none;background:radial-gradient(circle at 32% 28%,rgba(255,240,190,.95),rgba(238,194,90,.55) 42%,rgba(160,105,10,.12) 72%,transparent 76%);filter:blur(.4px);transform:translateZ(10px);animation:orbfloat 6s ease-in-out infinite alternate}
-.hero .ring{position:absolute;right:6px;top:8px;width:118px;height:118px;border-radius:50%;border:1.5px solid rgba(238,194,90,.5);pointer-events:none;transform:rotateX(68deg) rotateZ(-18deg) translateZ(20px);animation:ringspin 9s linear infinite}
-.hero .ring.r2{width:150px;height:150px;right:-8px;top:-6px;border-color:rgba(120,170,255,.35);animation-duration:14s;animation-direction:reverse}
-@keyframes orbfloat{from{transform:translateZ(10px) translateY(0) scale(1)}to{transform:translateZ(10px) translateY(14px) scale(1.06)}}
-@keyframes ringspin{from{transform:rotateX(68deg) rotateZ(0deg)}to{transform:rotateX(68deg) rotateZ(360deg)}}
+main{perspective:900px}
+.hero{transform-style:preserve-3d;will-change:transform;transition:transform .18s ease-out;isolation:isolate}
+.hero .sym,.hero .price,.hero #spark,.hero .chips,.hero .meter,.hero .meterlbl,.hero #updated{position:relative;z-index:3;transform:translateZ(34px)}
+.hero .price{transform:translateZ(52px);text-shadow:0 12px 34px rgba(0,0,0,.55)}
+.hero .scene3d{position:absolute;z-index:1;right:8px;top:2px;width:154px;height:154px;pointer-events:none;perspective:620px;transform-style:preserve-3d}
+.hero .orb{position:absolute;right:18px;top:20px;width:104px;height:104px;border-radius:50%;background:radial-gradient(circle at 30% 24%,#fff8d6 0,#ffe58a 22%,rgba(238,194,90,.82) 48%,rgba(143,91,5,.28) 72%,rgba(143,91,5,.05) 78%);box-shadow:0 0 44px rgba(238,194,90,.52),inset -18px -20px 34px rgba(91,52,0,.42);animation:orbfloat 3.6s ease-in-out infinite alternate}
+.hero .ring{position:absolute;right:2px;top:34px;width:142px;height:142px;border-radius:50%;border:2px solid rgba(255,213,92,.88);box-shadow:0 0 18px rgba(238,194,90,.38);transform-style:preserve-3d;animation:ringspin 5.5s linear infinite}
+.hero .ring.r2{width:126px;height:126px;right:10px;top:12px;border-color:rgba(105,178,255,.78);animation-duration:8s;animation-direction:reverse}
+.hero .cube{position:absolute;right:57px;top:57px;width:38px;height:38px;transform-style:preserve-3d;animation:cubespin 6s linear infinite}
+.hero .cube i{position:absolute;inset:0;border:1.5px solid rgba(255,235,160,.95);background:linear-gradient(145deg,rgba(255,213,92,.30),rgba(56,132,255,.14));box-shadow:inset 0 0 18px rgba(255,213,92,.22)}
+.hero .cube i:nth-child(1){transform:translateZ(19px)}.hero .cube i:nth-child(2){transform:rotateY(180deg) translateZ(19px)}
+.hero .cube i:nth-child(3){transform:rotateY(90deg) translateZ(19px)}.hero .cube i:nth-child(4){transform:rotateY(-90deg) translateZ(19px)}
+.hero .cube i:nth-child(5){transform:rotateX(90deg) translateZ(19px)}.hero .cube i:nth-child(6){transform:rotateX(-90deg) translateZ(19px)}
+.hero .particle{position:absolute;width:5px;height:5px;border-radius:50%;background:#ffe58a;box-shadow:0 0 12px #eec25a;animation:particlefloat 3.2s ease-in-out infinite alternate}
+.hero .particle.p1{right:132px;top:28px}.hero .particle.p2{right:18px;top:118px;animation-delay:.7s;background:#7db8ff;box-shadow:0 0 12px #4d9fff}.hero .particle.p3{right:112px;top:132px;animation-delay:1.2s}
+@keyframes orbfloat{from{transform:translate3d(0,-5px,8px) scale(.96)}to{transform:translate3d(-7px,10px,34px) scale(1.07)}}
+@keyframes ringspin{from{transform:rotateX(70deg) rotateY(0deg) rotateZ(0deg)}to{transform:rotateX(70deg) rotateY(360deg) rotateZ(360deg)}}
+@keyframes cubespin{from{transform:rotateX(-22deg) rotateY(0deg)}to{transform:rotateX(338deg) rotateY(360deg)}}
+@keyframes particlefloat{from{transform:translate3d(0,8px,20px) scale(.75);opacity:.45}to{transform:translate3d(-10px,-14px,58px) scale(1.35);opacity:1}}
+@media(max-width:760px){.hero{padding-top:22px}.hero .scene3d{right:-4px;top:-2px;transform:scale(.92);transform-origin:top right}.hero .price{font-size:48px;max-width:calc(100% - 74px)}}
 .card{transform-style:preserve-3d}
 .q3 .card,.grid>.card{transition:transform .4s var(--ease),border-color .3s}
 @media(hover:hover) and (pointer:fine){.q3 .card:hover,.grid>.card:hover{transform:translateY(-4px) rotateX(2.5deg)}}
@@ -186,7 +197,7 @@ main{perspective:1200px}
 <div class="card"><div class="k">3 · Status entry agresif?</div><div class="v" id="q-why" style="font-size:15px">—</div></div>
 </div>
 
-<div class="card hero" id="harga-card"><div class="sym">XAUUSDm · EMAS · MT5 EXNESS</div>
+<div class="card hero" id="harga-card"><div class="scene3d" aria-hidden="true"><div class="orb"></div><div class="ring"></div><div class="ring r2"></div><div class="cube"><i></i><i></i><i></i><i></i><i></i><i></i></div><span class="particle p1"></span><span class="particle p2"></span><span class="particle p3"></span></div><div class="sym">XAUUSDm · EMAS · MT5 EXNESS</div>
 <div class="price" id="price">—</div><canvas id="spark" aria-hidden="true"></canvas>
 <div class="sub" id="updated">Harga XAUUSDm MT5 Exness menghubungkan…</div>
 <div class="chips"><span class="chip">Bid <b id="chip-bid">—</b></span><span class="chip">Ask <b id="chip-ask">—</b></span><span class="chip">Spread <b id="chip-spread">—</b></span><span class="chip">Vote <b id="chip-vote">—</b></span><span class="chip">Tren <b id="chip-trend">—</b></span></div>
@@ -595,7 +606,7 @@ fresh();setInterval(fresh,15000);
   (function sway(){
     if(!hero.matches(':hover')&&window.matchMedia('(hover: none)').matches){
       var t=(Date.now()-t0)/1000;
-      hero.style.transform='rotateX('+(Math.sin(t*.7)*2.2)+'deg) rotateY('+(Math.cos(t*.55)*2.6)+'deg)';
+      hero.style.transform='rotateX('+(Math.sin(t*.85)*4.2)+'deg) rotateY('+(Math.cos(t*.65)*5)+'deg) translateZ(0)';
     }
     requestAnimationFrame(sway);
   })();
