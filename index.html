@@ -29,7 +29,7 @@ td:first-child,th:first-child{text-align:left}
 <div class="card"><div class="k">Tren M5 · RSI M1 · ATR</div><div class="v" id="indicators" style="font-size:16px">—</div></div>
 </div>
 <div class="card"><div class="k">Riwayat trade</div><div id="trades">Belum ada trade.</div></div>
-<p class="warn">Harga &amp; chart live dari Coinbase (tick tiap 2 dtk, candle 1 menit). Bot mengecek sinyal tiap 5 menit.
+<p class="warn">Harga &amp; chart live via websocket (OKX/Kraken/Coinbase, tick real-time, candle 1 menit) — tanpa refresh. Bot mengecek sinyal tiap 5 menit.
 Ini paper trading: bukan bukti profit, bukan feed broker XAUUSD, spread diasumsikan 0,30.
 Jangan pakai uang nyata sebelum backtest real-tick + demo broker.</p>
 </div><script>
@@ -81,23 +81,64 @@ async function live(){
   liveOk=true;draw();
  }catch(e){if(!liveOk&&candles.length)draw();else if(!candles.length)$('updated').textContent='Harga live gagal, menampilkan snapshot bot…'}
 }
-async function tick(){
+
+let tickCount=0,lastTickAt=0,activeSource=null,lastBid=null,lastAsk=null;
+function renderStatus(){
+ const ago=lastTickAt?Math.max(0,Math.round((Date.now()-lastTickAt)/1000)):null;
+ $('updated').innerHTML='<span style="color:#3fb950">●</span> Live websocket · '+(activeSource||'menghubungkan…')+
+  (lastBid?' · bid '+fmt(lastBid)+' · ask '+fmt(lastAsk):'')+
+  ' · '+new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB'+
+  (ago!=null?' · tick terakhir '+ago+' dtk lalu (#'+tickCount+')':'')+' · chart 1 menit';
+}
+setInterval(renderStatus,1000);
+function applyTick(source,p,bid,ask){
+ if(!p||isNaN(p))return;
+ if(activeSource&&source!==activeSource&&Date.now()-lastTickAt<20000)return; // kunci sumber aktif
+ activeSource=source;liveOk=true;tickCount++;lastTickAt=Date.now();
+ if(bid)lastBid=bid;if(ask)lastAsk=ask;
+ const minute=Math.floor(Date.now()/60000)*60;
+ if(!candles.length||candles[candles.length-1][0]<minute)candles.push([minute,p,p,p,p]);
+ if(candles.length>120)candles=candles.slice(-120);
+ const el=$('price');
+ el.textContent='$'+fmt(p);
+ el.style.color=lastTick==null?'':(p>lastTick?'#3fb950':p<lastTick?'#f85149':'');
+ el.style.transition='color .3s';
+ animatePrice(p);lastTick=p;renderStatus();
+}
+function connectWS(name,url,sub,onmsg,ping){
+ let delay=2000;
+ const open=()=>{
+  let ws;try{ws=new WebSocket(url)}catch(e){setTimeout(open,delay);return}
+  let pingTimer=null;
+  ws.onopen=()=>{delay=2000;try{ws.send(sub)}catch(e){}
+   if(ping)pingTimer=setInterval(()=>{try{ws.send(ping)}catch(e){}},25000)};
+  ws.onmessage=e=>{try{onmsg(JSON.parse(e.data))}catch(err){}};
+  ws.onclose=()=>{clearInterval(pingTimer);setTimeout(open,delay);delay=Math.min(delay*2,30000)};
+  ws.onerror=()=>{try{ws.close()}catch(e){}};
+ };
+ open();
+}
+function startWebsockets(){
+ connectWS('OKX','wss://ws.okx.com:8443/ws/v5/public',
+  JSON.stringify({op:'subscribe',args:[{channel:'tickers',instId:'PAXG-USDT'}]}),
+  m=>{if(m.data&&m.data[0]){const d=m.data[0];
+   applyTick('OKX',parseFloat(d.last),parseFloat(d.bidPx),parseFloat(d.askPx))}},'ping');
+ connectWS('Kraken','wss://ws.kraken.com/v2',
+  JSON.stringify({method:'subscribe',params:{channel:'ticker',symbol:['PAXG/USD']}}),
+  m=>{if(m.channel==='ticker'&&m.data&&m.data[0]){const d=m.data[0];
+   applyTick('Kraken',parseFloat(d.last),parseFloat(d.bid),parseFloat(d.ask))}},
+  JSON.stringify({method:'ping'}));
+ connectWS('Coinbase','wss://ws-feed.exchange.coinbase.com',
+  JSON.stringify({type:'subscribe',product_ids:['PAXG-USD'],channels:['ticker','heartbeat']}),
+  m=>{if(m.type==='ticker')
+   applyTick('Coinbase',parseFloat(m.price),parseFloat(m.best_bid),parseFloat(m.best_ask))},null);
+}
+async function tick(){ // fallback REST hanya bila websocket diam >15 dtk
+ if(Date.now()-lastTickAt<15000)return;
  try{
   const r=await fetch('https://api.exchange.coinbase.com/products/PAXG-USD/ticker');
-  if(!r.ok)throw 0;const t=await r.json();const p=parseFloat(t.price);if(!p)throw 0;
-  liveOk=true;
-  const minute=Math.floor(Date.now()/60000)*60;
-  if(!candles.length||candles[candles.length-1][0]<minute)
-   candles.push([minute,p,p,p,p]);
-  if(candles.length>120)candles=candles.slice(-120);
-  const el=$('price');
-  el.textContent='$'+fmt(p);
-  el.style.color=lastTick==null?'':(p>lastTick?'#3fb950':p<lastTick?'#f85149':'');
-  el.style.transition='color .3s';
-  animatePrice(p);lastTick=p;
-  $('updated').innerHTML='<span style="color:#3fb950">●</span> Live tick · bid '+fmt(parseFloat(t.bid))+
-   ' · ask '+fmt(parseFloat(t.ask))+' · '+
-   new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB · chart 1 menit';
+  if(!r.ok)throw 0;const t=await r.json();
+  applyTick('Coinbase REST',parseFloat(t.price),parseFloat(t.bid),parseFloat(t.ask));
  }catch(e){if(!liveOk)$('updated').textContent='Harga live gagal, menampilkan snapshot bot…'}
 }
 async function state(){
@@ -129,6 +170,7 @@ async function state(){
   }
  }catch(e){}
 }
+startWebsockets();renderStatus();
 state().then(async()=>{await live();tick()});
-setInterval(tick,2000);setInterval(live,60000);setInterval(state,60000);
+setInterval(tick,5000);setInterval(live,60000);setInterval(state,60000);
 </script></body></html>
