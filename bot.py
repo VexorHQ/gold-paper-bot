@@ -6,7 +6,9 @@ AGGRESSIVE DEMO mode (Junes 17 Dec 2026): bebas buka posisi, target
 agresif, buka posisi saat START, pakai semua teknik/indikator sebagai
 voting arah (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI,
 Williams %R, ROC, Ichimoku, Donchian, VWAP, Parabolic SAR, ATR, tren
-M5). SL/TP TETAP: SL 2xATR, TP RR1.5, breakeven 0.8R, time-exit 45m.
+M5). SL/TP TETAP: SL 2xATR, TP RR1.5, time-exit 20m (BE 0.8R dihapus
+17 Dec: backtest candle hari itu BE membunuh pemenang yang sempat
+turun dulu; anti-chase |harga-EMA20|<=1.2xATR, cooldown SL 3m).
 Risk cap diabaikan untuk demo (lot minimum 0.01 selalu diizinkan),
 maks 50 entry/hari, halt katastrofe -10%/hari. Gate entry longgar
 (vote |score|>=2/16, RSI 45-75 long / 25-55 short, cooldown SL 1m).
@@ -29,7 +31,9 @@ RISK_PCT = 0.005
 MAX_ENTRIES = 50
 HALT_PCT = 0.10
 VOTE_MIN = 2          # loosened 17 Dec: was 6/16, waited too long
-SL_COOLDOWN_SEC = 60  # loosened 17 Dec: was 600s after SL
+SL_COOLDOWN_SEC = 180  # 17 Dec: 60s re-entry revenge-traded; 3m jeda
+EXT_MAX_ATR = 1.2      # anti-chase: jangan entry harga sudah jauh dari EMA20
+TIME_EXIT_SEC = 20*60  # scalping: trade basi 20m ditutup, bukan 45m
 RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 
@@ -213,7 +217,7 @@ def process(st, cs, price, now_ts, m5=()):
     e20 = ema(closes, 20); r = rsi(closes); a = atr(cs)
     if st.get("cooldown_until", 0) > now_ts + SL_COOLDOWN_SEC:
         # State written before the gate was loosened may carry the old
-        # 10-minute SL cooldown; cap it at last SL close + 1 minute.
+        # old longer SL cooldown; cap it at last SL close + cooldown.
         cap = now_ts + SL_COOLDOWN_SEC
         for tr in reversed(st.get("trades", [])):
             if tr.get("reason") == "SL" and tr.get("closed"):
@@ -241,11 +245,8 @@ def process(st, cs, price, now_ts, m5=()):
                 close_position(st, events, pos["sl"], "SL", bar_end); pos = None
             elif hit_tp:
                 close_position(st, events, pos["tp"], "TP", bar_end); pos = None
-            elif bar_end - pos["opened"] >= 45 * 60:
+            elif bar_end - pos["opened"] >= TIME_EXIT_SEC:
                 close_position(st, events, cl, "time", bar_end); pos = None
-            elif not pos["be"] and ((hi - pos["entry"]) if d > 0 else (pos["entry"] - lo)) >= 0.8 * pos["risk_dist"]:
-                pos["sl"] = pos["entry"]; pos["be"] = True
-                events.append("breakeven")
         # --- entry signal on this bar ---
         if i < 4 or bar_end < now_ts - 12 * 60:
             continue
@@ -265,6 +266,8 @@ def process(st, cs, price, now_ts, m5=()):
             _vd, _vs, _ = indicator_vote(cs[:i+1], m5)
             if _vd != sig or abs(_vs) < VOTE_MIN:
                 sig = "none"
+            if a[i] > 0 and abs(cl - e20[i]) > EXT_MAX_ATR * a[i]:
+                sig = "none"  # anti-chase: harga sudah lari dari EMA20
         if (sig != "none" and not st["position"]
                 and st["entries_today"] < MAX_ENTRIES and daily_pnl_pct > -HALT_PCT
                 and a[i] > 0 and bot_enabled() and bar_end >= st.get("cooldown_until",0)):
@@ -292,7 +295,8 @@ def process(st, cs, price, now_ts, m5=()):
     st["_indicators"] = ind_detail
     daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
     fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60
-    if (not st["position"] and bot_enabled() and fresh and a[-1] > 0
+    extended = a[-1] > 0 and abs(price - e20[-1]) > EXT_MAX_ATR * a[-1]
+    if (not st["position"] and bot_enabled() and fresh and a[-1] > 0 and not extended
             and abs(ind_score) >= VOTE_MIN and now_ts >= st.get("cooldown_until",0)
             and st["entries_today"] < MAX_ENTRIES and daily_pnl_pct > -HALT_PCT):
         d = 1 if ind_dir == "long" else -1
@@ -316,7 +320,7 @@ def process(st, cs, price, now_ts, m5=()):
             close_position(st, events, pos["sl"], "SL", now_ts)
         elif (price - pos["tp"]) * d >= 0:
             close_position(st, events, pos["tp"], "TP", now_ts)
-        elif now_ts - pos["opened"] >= 45 * 60:
+        elif now_ts - pos["opened"] >= TIME_EXIT_SEC:
             close_position(st, events, price, "time", now_ts)
     # halt katastrofe 10% realized+unrealized: close + block
     if st["position"]:
@@ -354,7 +358,7 @@ def process(st, cs, price, now_ts, m5=()):
       ("pause","Bot START (tidak di-stop)",not sn["paused"]),
       ("halt","Belum kena halt katastrofe 10%",not sn["halted"]),
       ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} (gate |score|>={VOTE_MIN})",abs(ind.get('score',0))>=VOTE_MIN),
-      ("sltp","SL 2×ATR + TP RR 1,5 terpasang",True),
+      ("sltp","SL 2×ATR + TP RR 1,5 + time-exit 20m, anti-chase EMA20",True),
       ("posisi","Posisi terbuka" if st["position"] else "Flat — buka posisi saat START/run berikut",True),
       ("kuota",f"Kuota entry hari ini ({st['entries_today']}/{MAX_ENTRIES})",st["entries_today"]<MAX_ENTRIES),
     ]
