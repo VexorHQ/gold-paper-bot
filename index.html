@@ -161,6 +161,72 @@ main{perspective:900px}
 .stats>*{transition:transform .35s var(--ease)}
 @media(hover:hover) and (pointer:fine){.stats>*:hover{transform:translateY(-3px) scale(1.02)}}
 
+
+/* ===== v15 premium polish ===== */
+:root{--bg:#07090e;--line:rgba(255,255,255,.08);--mut:#93a0b4;--gold:#f0c75e}
+body{background:radial-gradient(900px 520px at 85% -10%,rgba(240,199,94,.13),transparent 60%),radial-gradient(760px 560px at -10% 42%,rgba(45,90,190,.13),transparent 62%),#07090e}
+body::before{opacity:.55}
+main{max-width:1080px}
+.top{padding:12px 4px 10px}
+#clock{font-size:12px;font-weight:700;color:#c8d2e0;background:rgba(255,255,255,.055);border:1px solid var(--line);border-radius:99px;padding:6px 10px;white-space:nowrap}
+.badge{font-size:8px;padding:4px 7px}
+.top+.sub{font-size:12px;color:#7f8ba0;margin:0 4px}
+.pagehead{margin:18px 2px 8px;align-items:center}
+.pagehead h2{font-size:24px;font-weight:800}
+.pagehead .sub{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--gold);background:rgba(240,199,94,.10);border:1px solid rgba(240,199,94,.24);padding:5px 9px;border-radius:99px}
+.card{border-radius:21px;padding:17px;background:linear-gradient(165deg,rgba(255,255,255,.062),rgba(255,255,255,.022));box-shadow:0 14px 36px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.06)}
+.hero{padding:16px 18px 16px;border-radius:26px;background:linear-gradient(155deg,rgba(240,199,94,.16),rgba(255,255,255,.030) 46%,rgba(45,90,190,.12));box-shadow:0 24px 54px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.09)}
+.hero .scene3d{height:112px;margin:-4px 0 0}
+.hero .sym{font-size:10px;letter-spacing:.20em}
+.price{font-size:58px;font-weight:850;margin-top:2px}
+#spark{height:44px;margin-top:6px}
+#updated{font-size:12px;line-height:1.5;color:#aeb9ca}
+#updated .sub{display:none}
+.chips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.chip{text-align:center;padding:7px 6px;font-size:11px;background:rgba(0,0,0,.26)}
+.chip b{display:block;font-size:13px;margin-top:1px}
+.meter{height:7px;margin:14px 0 6px}
+.meter i{width:16px;height:16px}
+.q3{gap:9px}
+.q3 .card{padding:15px 16px;border-left:3px solid rgba(240,199,94,.55)}
+.q3 .card:nth-child(2){border-left-color:rgba(47,214,127,.55)}
+.q3 .card:nth-child(3){border-left-color:rgba(105,178,255,.55)}
+.k{font-size:10px;letter-spacing:.09em}
+.controls{gap:9px}
+.btn{min-height:52px;border-radius:16px;font-size:15px;letter-spacing:.01em}
+#btn-stop:not(:disabled){animation:none}
+.btn:disabled{opacity:.38}
+.lotcard .btn{min-height:46px!important}
+#lot-input{border-radius:14px!important;background:rgba(0,0,0,.34)!important;border-color:var(--line)!important}
+.grid .v{font-size:20px}
+.stats{gap:8px}
+.stats>*{border-radius:16px;padding:13px;background:rgba(0,0,0,.24)}
+.vote{padding:7px 10px}
+.filters button{min-height:38px;padding:0 15px}
+tbody tr{transition:background .2s}
+@media(hover:hover) and (pointer:fine){tbody tr:hover{background:rgba(255,255,255,.035)}}
+@media(max-width:760px){
+ main{padding:8px 12px calc(104px + env(safe-area-inset-bottom))}
+ .hero .scene3d{height:108px}
+ .price{font-size:54px}
+ .q3 .v{font-size:15px}
+ .bottomnav{left:10px;right:10px;border-radius:24px;background:rgba(13,17,25,.86);padding:5px}
+ .bottomnav a{min-height:50px;border-radius:19px;font-size:10px}
+ .bottomnav a.on{background:linear-gradient(140deg,#f7d97e,#e3b63c)}
+}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+
+
+.hero .scene3d{height:96px}
+.price{min-height:62px}
+#spark{height:38px}
+.chips{grid-template-columns:repeat(2,minmax(0,1fr))}
+.chip{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:14px;text-align:left}
+.chip b{display:inline;margin:0;font-size:13px}
+.chip:last-child{grid-column:span 2}
+.q3 .card{padding:13px 15px}
+@media(max-width:760px){.hero .scene3d{height:94px}.price{font-size:52px;min-height:56px}}
+
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head><body><div class="layout">
 <aside><div class="logo">Gold <span>Scalper</span></div>
@@ -421,7 +487,7 @@ function renderExness(x){try{
  $('ex-margin').textContent=fmt(x.margin,2)+' / '+fmt(x.free_margin,2)+' '+cur;
  $('equity').textContent='Rp'+fmt(x.equity,2);$('equity').className='v '+((x.profit||0)>=0?'pos':'neg');
  $('daypnl').textContent=((x.profit||0)>=0?'+':'')+'Rp'+fmt(x.profit||0,2);$('daypnl').className='v '+((x.profit||0)>=0?'pos':'neg');
- if(x.tick&&Date.now()-tickAt>5000){lastBid=x.tick.bid;lastAsk=x.tick.ask;
+ if(x.tick&&Date.now()-tickAt>5000){lastBid=x.tick.bid;lastAsk=x.tick.ask;$('chip-bid').textContent=fmt(x.tick.bid,3);$('chip-ask').textContent=fmt(x.tick.ask,3);$('chip-spread').textContent=fmt(x.tick.ask-x.tick.bid,3);
   const el=$('price');el.textContent=fmt(x.tick.bid,3);
   if(prevShownBid!=null&&x.tick.bid!==prevShownBid)el.className='price '+(x.tick.bid>prevShownBid?'up':'dn');
   prevShownBid=x.tick.bid;}
