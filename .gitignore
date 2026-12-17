@@ -1,2 +1,3 @@
-dashboard-mobile.png
+.venv/
+.exness-session.json
 __pycache__/
