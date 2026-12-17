@@ -10,7 +10,7 @@ h1{font-size:20px;margin:4px 0}.sub{color:#8b949e;font-size:13px}
 .card{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:12px}
 .card .k{color:#8b949e;font-size:12px}.card .v{font-size:20px;font-weight:600;margin-top:2px}
 .pos{color:#3fb950}.neg{color:#f85149}
-canvas{width:100%;height:260px;background:#161b22;border:1px solid #30363d;border-radius:12px}
+canvas{display:block;width:100%;height:300px;box-sizing:border-box;background:#161b22;border:1px solid #30363d;border-radius:12px}
 table{width:100%;border-collapse:collapse;font-size:13px}
 td,th{padding:6px 4px;border-bottom:1px solid #21262d;text-align:right}
 td:first-child,th:first-child{text-align:left}
@@ -21,7 +21,7 @@ td:first-child,th:first-child{text-align:left}
 <div class="sub">Bot scalping XAUUSD (proxy PAXG-USD Coinbase) · strategi sama dengan EA MT5 v1.01 · tanpa uang nyata</div>
 <div class="price" id="price">—</div>
 <div class="sub" id="updated">memuat…</div>
-<canvas id="chart" width="720" height="260"></canvas>
+<canvas id="chart"></canvas>
 <div class="grid">
 <div class="card"><div class="k">Equity paper (modal $1.000)</div><div class="v" id="equity">—</div></div>
 <div class="card"><div class="k">Floating P/L</div><div class="v" id="floating">—</div></div>
@@ -35,34 +35,41 @@ Jangan pakai uang nyata sebelum backtest real-tick + demo broker.</p>
 </div><script>
 const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
-let candles=[];
+let candles=[],liveOk=false;
+function agg(rows,sec=300){const m=new Map();for(const k of rows){const t=Math.floor(k[0]/sec)*sec;const c=m.get(t);if(!c)m.set(t,[t,k[1],k[2],k[3],k[4]]);else{c[2]=Math.max(c[2],k[2]);c[3]=Math.min(c[3],k[3]);c[4]=k[4]}}return[...m.values()].sort((a,b)=>a[0]-b[0])}
 function draw(){
- const c=$('chart'),x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);
- if(candles.length<2)return;
- const data=candles.slice(-90);
+ const c=$('chart'),x=c.getContext('2d'),dpr=devicePixelRatio||1;
+ const W=c.clientWidth,H=c.clientHeight;if(!W)return;
+ if(c.width!==W*dpr||c.height!==H*dpr){c.width=W*dpr;c.height=H*dpr}
+ x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,W,H);
+ if(candles.length<2){x.fillStyle='#8b949e';x.font='14px system-ui';x.fillText('Memuat chart…',16,28);return}
+ const data=candles.slice(W<500?-48:-72),axis=58,plotW=W-axis-8,top=12,bot=H-24;
  let hi=-1e18,lo=1e18;data.forEach(k=>{hi=Math.max(hi,k[2]);lo=Math.min(lo,k[3])});
- const pad=(hi-lo)*0.08||1;hi+=pad;lo-=pad;
- const W=c.width,H=c.height,bw=W/data.length;
- const Y=v=>H-(v-lo)/(hi-lo)*H;
- data.forEach((k,i)=>{
-  const up=k[4]>=k[1];x.strokeStyle=x.fillStyle=up?'#3fb950':'#f85149';
-  const cx=i*bw+bw/2;
-  x.beginPath();x.moveTo(cx,Y(k[2]));x.lineTo(cx,Y(k[3]));x.stroke();
+ const pad=(hi-lo)*0.1||1;hi+=pad;lo-=pad;
+ const Y=v=>top+(hi-v)/(hi-lo)*(bot-top),bw=plotW/data.length;
+ x.font='11px system-ui';
+ for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,y=Y(v);x.strokeStyle='#21262d';x.beginPath();x.moveTo(0,y);x.lineTo(plotW,y);x.stroke();x.fillStyle='#8b949e';x.fillText(fmt(v),plotW+6,y+4)}
+ data.forEach((k,i)=>{const up=k[4]>=k[1],col=up?'#3fb950':'#f85149';x.strokeStyle=x.fillStyle=col;const cx=i*bw+bw/2;
+  x.lineWidth=1.4;x.beginPath();x.moveTo(cx,Y(k[2]));x.lineTo(cx,Y(k[3]));x.stroke();
   const y1=Y(Math.max(k[1],k[4])),y2=Y(Math.min(k[1],k[4]));
-  x.fillRect(i*bw+1,y1,Math.max(bw-2,1),Math.max(y2-y1,1));
- });
- x.fillStyle='#8b949e';x.font='12px system-ui';
- x.fillText(fmt(hi),6,14);x.fillText(fmt(lo),6,H-6);
+  x.fillRect(i*bw+1,y1,Math.max(bw-2,2),Math.max(y2-y1,2));});
+ const last=data[data.length-1][4],ly=Y(last);
+ x.strokeStyle='#d29922';x.setLineDash([4,4]);x.beginPath();x.moveTo(0,ly);x.lineTo(plotW,ly);x.stroke();x.setLineDash([]);
+ x.fillStyle='#d29922';x.fillRect(plotW+2,ly-9,axis-4,18);x.fillStyle='#0d1117';x.font='bold 11px system-ui';x.fillText(fmt(last),plotW+6,ly+4);
+ x.fillStyle='#8b949e';x.font='11px system-ui';
+ const t0=new Date(data[0][0]*1000),t1=new Date(data[data.length-1][0]*1000);
+ x.fillText(t0.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'}),2,H-6);
+ const lbl=t1.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'});x.fillText(lbl,plotW-x.measureText(lbl).width,H-6);
 }
+addEventListener('resize',draw);
 async function live(){
  try{
-  const t=await(await fetch('https://api.exchange.coinbase.com/products/PAXG-USD/ticker')).json();
-  $('price').textContent='$'+fmt(parseFloat(t.price));
-  const rows=await(await fetch('https://api.exchange.coinbase.com/products/PAXG-USD/candles?granularity=60')).json();
-  candles=rows.map(r=>[r[0],r[3],r[2],r[1],r[4]]).sort((a,b)=>a[0]-b[0]);
-  draw();
-  $('updated').textContent='Live · '+new Date().toLocaleTimeString('id-ID')+' WIB';
- }catch(e){$('updated').textContent='Gagal ambil harga live, coba refresh.'}
+  const r=await fetch('https://api.exchange.coinbase.com/products/PAXG-USD/candles?granularity=300');
+  if(!r.ok)throw 0;const rows=await r.json();if(!Array.isArray(rows)||rows.length<2)throw 0;
+  candles=rows.map(r=>[r[0],r[3],r[2],r[1],r[4]]).sort((a,b)=>a[0]-b[0]);liveOk=true;draw();
+  $('price').textContent='$'+fmt(candles[candles.length-1][4]);
+  $('updated').textContent='Live · chart 5 menit · '+new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB';
+ }catch(e){if(!liveOk&&candles.length)draw();else if(!candles.length)$('updated').textContent='Harga live gagal, menampilkan snapshot bot…'}
 }
 async function state(){
  try{
@@ -77,10 +84,10 @@ async function state(){
     s.position.side.toUpperCase()+' @ '+fmt(s.position.entry)+' · SL '+fmt(s.position.sl)+' · TP '+fmt(s.position.tp)
     :'Tidak ada — menunggu sinyal';
   $('position').style.fontSize=s.position?'15px':'16px';
-  if(s.snapshot&&$('price').textContent==='—'){
+  if(s.snapshot&&!liveOk){
    $('price').textContent='$'+fmt(s.snapshot.price);
-   candles=s.snapshot.candles;draw();
-   $('updated').textContent='Snapshot bot · '+new Date(s.snapshot.time).toLocaleTimeString('id-ID')+' WIB';
+   candles=agg(s.snapshot.candles);draw();
+   $('updated').textContent='Snapshot bot · '+new Date(s.snapshot.time).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB';
   }
   if(s.snapshot)$('indicators').textContent=
     s.snapshot.trend.toUpperCase()+' · RSI '+s.snapshot.rsi+' · ATR '+s.snapshot.atr+
@@ -93,5 +100,5 @@ async function state(){
   }
  }catch(e){}
 }
-live();state();setInterval(live,10000);setInterval(state,60000);
+state().then(live);setInterval(live,10000);setInterval(state,60000);
 </script></body></html>
