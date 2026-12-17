@@ -131,22 +131,25 @@ main{perspective:900px}
 .hero{transform-style:preserve-3d;will-change:transform;transition:transform .18s ease-out;isolation:isolate}
 .hero .sym,.hero .price,.hero #spark,.hero .chips,.hero .meter,.hero .meterlbl,.hero #updated{position:relative;z-index:3;transform:translateZ(34px)}
 .hero .price{transform:translateZ(52px);text-shadow:0 12px 34px rgba(0,0,0,.55)}
-.hero .scene3d{position:absolute;z-index:1;right:8px;top:2px;width:154px;height:154px;pointer-events:none;perspective:620px;transform-style:preserve-3d}
-.hero .orb{position:absolute;right:18px;top:20px;width:104px;height:104px;border-radius:50%;background:radial-gradient(circle at 30% 24%,#fff8d6 0,#ffe58a 22%,rgba(238,194,90,.82) 48%,rgba(143,91,5,.28) 72%,rgba(143,91,5,.05) 78%);box-shadow:0 0 44px rgba(238,194,90,.52),inset -18px -20px 34px rgba(91,52,0,.42);animation:orbfloat 3.6s ease-in-out infinite alternate}
-.hero .ring{position:absolute;right:2px;top:34px;width:142px;height:142px;border-radius:50%;border:2px solid rgba(255,213,92,.88);box-shadow:0 0 18px rgba(238,194,90,.38);transform-style:preserve-3d;animation:ringspin 5.5s linear infinite}
-.hero .ring.r2{width:126px;height:126px;right:10px;top:12px;border-color:rgba(105,178,255,.78);animation-duration:8s;animation-direction:reverse}
-.hero .cube{position:absolute;right:57px;top:57px;width:38px;height:38px;transform-style:preserve-3d;animation:cubespin 6s linear infinite}
-.hero .cube i{position:absolute;inset:0;border:1.5px solid rgba(255,235,160,.95);background:linear-gradient(145deg,rgba(255,213,92,.30),rgba(56,132,255,.14));box-shadow:inset 0 0 18px rgba(255,213,92,.22)}
-.hero .cube i:nth-child(1){transform:translateZ(19px)}.hero .cube i:nth-child(2){transform:rotateY(180deg) translateZ(19px)}
-.hero .cube i:nth-child(3){transform:rotateY(90deg) translateZ(19px)}.hero .cube i:nth-child(4){transform:rotateY(-90deg) translateZ(19px)}
-.hero .cube i:nth-child(5){transform:rotateX(90deg) translateZ(19px)}.hero .cube i:nth-child(6){transform:rotateX(-90deg) translateZ(19px)}
+.hero .scene3d{position:relative;z-index:1;width:100%;height:178px;margin:-10px 0 4px;pointer-events:none;perspective:620px;transform-style:preserve-3d}
+.hero .scene3d::before{content:"";position:absolute;left:-8%;right:-8%;bottom:-18px;height:92px;background:linear-gradient(rgba(238,194,90,.30) 1px,transparent 1px),linear-gradient(90deg,rgba(105,178,255,.24) 1px,transparent 1px);background-size:28px 18px;transform:rotateX(68deg);transform-origin:bottom;mask-image:linear-gradient(to top,black 35%,transparent);-webkit-mask-image:linear-gradient(to top,black 35%,transparent);animation:gridmove 1.6s linear infinite}
+.hero .scene3d::after{content:"XAU · 3D LIVE";position:absolute;left:2px;top:8px;color:rgba(255,229,138,.92);font-size:10px;font-weight:900;letter-spacing:.24em;text-shadow:0 0 16px rgba(238,194,90,.75)}
+@keyframes gridmove{from{background-position:0 0,0 0}to{background-position:0 18px,0 0}}
+.hero .orb{position:absolute;right:calc(50% - 59px);top:25px;width:118px;height:118px;border-radius:50%;background:radial-gradient(circle at 30% 24%,#fff8d6 0,#ffe58a 22%,rgba(238,194,90,.82) 48%,rgba(143,91,5,.28) 72%,rgba(143,91,5,.05) 78%);box-shadow:0 0 44px rgba(238,194,90,.52),inset -18px -20px 34px rgba(91,52,0,.42);animation:orbfloat 3.6s ease-in-out infinite alternate}
+.hero .ring{position:absolute;right:calc(50% - 82px);top:24px;width:164px;height:164px;border-radius:50%;border:2px solid rgba(255,213,92,.88);box-shadow:0 0 18px rgba(238,194,90,.38);transform-style:preserve-3d;animation:ringspin 5.5s linear infinite}
+.hero .ring.r2{width:140px;height:140px;right:calc(50% - 70px);top:8px;border-color:rgba(105,178,255,.78);animation-duration:8s;animation-direction:reverse}
+.hero .cube{position:absolute;z-index:2;right:calc(50% - 27px);top:57px;width:54px;height:54px;transform-style:preserve-3d;animation:cubespin 6s linear infinite}
+.hero .cube i{position:absolute;inset:0;border:2px solid rgba(255,240,190,1);background:linear-gradient(145deg,rgba(255,213,92,.48),rgba(56,132,255,.24));box-shadow:inset 0 0 24px rgba(255,213,92,.38),0 0 18px rgba(238,194,90,.28)}
+.hero .cube i:nth-child(1){transform:translateZ(27px)}.hero .cube i:nth-child(2){transform:rotateY(180deg) translateZ(27px)}
+.hero .cube i:nth-child(3){transform:rotateY(90deg) translateZ(27px)}.hero .cube i:nth-child(4){transform:rotateY(-90deg) translateZ(27px)}
+.hero .cube i:nth-child(5){transform:rotateX(90deg) translateZ(27px)}.hero .cube i:nth-child(6){transform:rotateX(-90deg) translateZ(27px)}
 .hero .particle{position:absolute;width:5px;height:5px;border-radius:50%;background:#ffe58a;box-shadow:0 0 12px #eec25a;animation:particlefloat 3.2s ease-in-out infinite alternate}
-.hero .particle.p1{right:132px;top:28px}.hero .particle.p2{right:18px;top:118px;animation-delay:.7s;background:#7db8ff;box-shadow:0 0 12px #4d9fff}.hero .particle.p3{right:112px;top:132px;animation-delay:1.2s}
+.hero .particle{width:7px;height:7px}.hero .particle.p1{right:calc(50% + 92px);top:30px}.hero .particle.p2{right:calc(50% - 112px);top:126px;animation-delay:.7s;background:#7db8ff;box-shadow:0 0 14px #4d9fff}.hero .particle.p3{right:calc(50% + 76px);top:140px;animation-delay:1.2s}
 @keyframes orbfloat{from{transform:translate3d(0,-5px,8px) scale(.96)}to{transform:translate3d(-7px,10px,34px) scale(1.07)}}
 @keyframes ringspin{from{transform:rotateX(70deg) rotateY(0deg) rotateZ(0deg)}to{transform:rotateX(70deg) rotateY(360deg) rotateZ(360deg)}}
 @keyframes cubespin{from{transform:rotateX(-22deg) rotateY(0deg)}to{transform:rotateX(338deg) rotateY(360deg)}}
 @keyframes particlefloat{from{transform:translate3d(0,8px,20px) scale(.75);opacity:.45}to{transform:translate3d(-10px,-14px,58px) scale(1.35);opacity:1}}
-@media(max-width:760px){.hero{padding-top:22px}.hero .scene3d{right:-4px;top:-2px;transform:scale(.92);transform-origin:top right}.hero .price{font-size:48px;max-width:calc(100% - 74px)}}
+@media(max-width:760px){.hero{padding-top:20px}.hero .scene3d{height:174px}.hero .price{font-size:52px;max-width:100%}}
 .card{transform-style:preserve-3d}
 .q3 .card,.grid>.card{transition:transform .4s var(--ease),border-color .3s}
 @media(hover:hover) and (pointer:fine){.q3 .card:hover,.grid>.card:hover{transform:translateY(-4px) rotateX(2.5deg)}}
