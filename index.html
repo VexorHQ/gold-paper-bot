@@ -123,7 +123,9 @@ async function pollPrice(){try{
 }catch(e){}}
 pollPrice();setInterval(pollPrice,1000);
 async function state(){try{
- const s=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/state.json?t='+Date.now(),{cache:'no-store'})).json(),sn=s.snapshot||{};lastState=s;
+ const s=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/state.json?t='+Date.now(),{cache:'no-store'})).json();renderState(s);
+}catch(e){}}
+function renderState(s){try{const sn=s.snapshot||{};lastState=s;
  stateAt=sn.time?Date.parse(sn.time):0;
  const eq=s.equity+(sn.floating||0);
  $('equity').textContent='Rp'+fmt(eq,0);$('equity').className='v '+(eq>=(s.start_equity||0)?'pos':'neg');
@@ -142,7 +144,9 @@ async function state(){try{
  renderStatus();
 }catch(e){$('q-bot').innerHTML='<span class="bad">State gagal dimuat</span>'}}
 async function exness(){try{
- const x=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/exness.json?t='+Date.now(),{cache:'no-store'})).json();lastEx=x;
+ const x=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/exness.json?t='+Date.now(),{cache:'no-store'})).json();renderExness(x);
+}catch(e){}}
+function renderExness(x){try{lastEx=x;
  $('ex-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span> · '+x.server+' · '+x.symbol:'<span class="bad">Tidak terhubung</span> · '+x.server;
  const cur=x.currency||'';
  $('ex-balance').textContent=fmt(x.balance,0)+' / '+fmt(x.equity,0)+' '+cur;
@@ -179,5 +183,11 @@ async function setBot(enabled){
 }
 $('btn-start').onclick=()=>setBot(true);
 $('btn-stop').onclick=()=>setBot(false);
-state();setInterval(state,3000);exness();setInterval(exness,3000);controlState();setInterval(controlState,5000);
+async function fresh(){try{
+ const d=await(await fetch('https://api.github.com/repos/VexorHQ/gold-paper-bot/contents/dashboard.json?ref=main',{cache:'no-store',headers:{'Accept':'application/vnd.github.raw+json'}})).json();
+ if(d.state)renderState(d.state); if(d.exness)renderExness(d.exness);
+ if(lastTick)liveEquity(lastTick);
+}catch(e){}}
+state();setInterval(state,15000);exness();setInterval(exness,15000);controlState();setInterval(controlState,5000);
+fresh();setInterval(fresh,45000);
 </script></body></html>
