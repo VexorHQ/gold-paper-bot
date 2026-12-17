@@ -3,25 +3,34 @@
 <title>Loopback Gold — Paper Bot XAUUSD</title>
 <style>
 body{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#0d1117;color:#e6edf3}
-.wrap{max-width:760px;margin:0 auto;padding:16px}
+.wrap{max-width:860px;margin:0 auto;padding:16px}
 h1{font-size:20px;margin:4px 0}.sub{color:#8b949e;font-size:13px}
 .price{font-size:42px;font-weight:700;margin:10px 0 2px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
 .card{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:12px}
 .card .k{color:#8b949e;font-size:12px}.card .v{font-size:20px;font-weight:600;margin-top:2px}
 .pos{color:#3fb950}.neg{color:#f85149}
-canvas{display:block;width:100%;height:300px;box-sizing:border-box;background:#161b22;border:1px solid #30363d;border-radius:12px}
+.tv-wrap{height:480px;margin-top:12px;background:#161b22;border:1px solid #30363d;border-radius:12px;overflow:hidden}
+.tv-wrap .tradingview-widget-container,.tv-wrap #tv_chart{height:100%;width:100%}
+@media(max-width:600px){.tv-wrap{height:420px}.price{font-size:36px}}
 table{width:100%;border-collapse:collapse;font-size:13px}
 td,th{padding:6px 4px;border-bottom:1px solid #21262d;text-align:right}
 td:first-child,th:first-child{text-align:left}
 .badge{display:inline-block;padding:2px 10px;border-radius:99px;background:#1f6feb;font-size:12px}
 .warn{color:#d29922;font-size:12px;margin-top:14px;line-height:1.5}
+a{color:#58a6ff}
 </style></head><body><div class="wrap">
 <h1>Loopback Gold <span class="badge">PAPER</span></h1>
-<div class="sub">Bot scalping XAUUSD (proxy PAXG-USD Coinbase) · strategi sama dengan EA MT5 v1.01 · tanpa uang nyata</div>
+<div class="sub">Bot scalping XAUUSD · chart live TradingView (OANDA:XAUUSD) · strategi sama dengan EA MT5 v1.01 · tanpa uang nyata</div>
 <div class="price" id="price">—</div>
-<div class="sub" id="updated">memuat…</div>
-<canvas id="chart"></canvas>
+<div class="sub" id="updated">memuat harga bot…</div>
+<div class="tv-wrap">
+ <iframe id="tv_chart" title="Chart XAUUSD TradingView"
+  src="https://www.tradingview.com/widgetembed/?symbol=OANDA%3AXAUUSD&amp;interval=1&amp;hidesidetoolbar=1&amp;symboledit=0&amp;saveimage=0&amp;toolbarbg=161b22&amp;studies%5B%5D=RSI%40tv-basicstudies&amp;theme=dark&amp;style=1&amp;timezone=Asia%2FJakarta&amp;locale=id"
+  style="width:100%;height:100%;border:0;display:block" allowfullscreen></iframe>
+</div>
+<div class="sub" style="margin-top:6px">Chart: TradingView · OANDA:XAUUSD · candle 1 menit · bergerak live tanpa refresh.
+<a href="https://www.tradingview.com/symbols/XAUUSD/" target="_blank" rel="noopener">Buka di TradingView</a></div>
 <div class="grid">
 <div class="card"><div class="k">Equity paper (modal $1.000)</div><div class="v" id="equity">—</div></div>
 <div class="card"><div class="k">Floating P/L</div><div class="v" id="floating">—</div></div>
@@ -29,81 +38,32 @@ td:first-child,th:first-child{text-align:left}
 <div class="card"><div class="k">Tren M5 · RSI M1 · ATR</div><div class="v" id="indicators" style="font-size:16px">—</div></div>
 </div>
 <div class="card"><div class="k">Riwayat trade</div><div id="trades">Belum ada trade.</div></div>
-<p class="warn">Harga &amp; chart live via websocket (OKX/Kraken/Coinbase, tick real-time, candle 1 menit) — tanpa refresh. Bot mengecek sinyal tiap 5 menit.
-Ini paper trading: bukan bukti profit, bukan feed broker XAUUSD, spread diasumsikan 0,30.
+<p class="warn">Chart di atas harga XAUUSD asli dari TradingView (feed OANDA). Bot paper sendiri masih membaca proxy PAXG-USD Coinbase untuk sinyal (harga besar di atas), jadi angkanya bisa beda tipis dari chart.
+Bot mengecek sinyal tiap 5 menit. Ini paper trading: bukan bukti profit, spread diasumsikan 0,30.
 Jangan pakai uang nyata sebelum backtest real-tick + demo broker.</p>
-</div><script>
+</div>
+<script>
 const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
-let candles=[],liveOk=false;
-function agg(rows,sec=300){const m=new Map();for(const k of rows){const t=Math.floor(k[0]/sec)*sec;const c=m.get(t);if(!c)m.set(t,[t,k[1],k[2],k[3],k[4]]);else{c[2]=Math.max(c[2],k[2]);c[3]=Math.min(c[3],k[3]);c[4]=k[4]}}return[...m.values()].sort((a,b)=>a[0]-b[0])}
-function draw(){
- const c=$('chart'),x=c.getContext('2d'),dpr=devicePixelRatio||1;
- const W=c.clientWidth,H=c.clientHeight;if(!W)return;
- if(c.width!==W*dpr||c.height!==H*dpr){c.width=W*dpr;c.height=H*dpr}
- x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,W,H);
- if(candles.length<2){x.fillStyle='#8b949e';x.font='14px system-ui';x.fillText('Memuat chart…',16,28);return}
- const data=candles.slice(W<500?-48:-72),axis=58,plotW=W-axis-8,top=12,bot=H-24;
- let hi=-1e18,lo=1e18;data.forEach(k=>{hi=Math.max(hi,k[2]);lo=Math.min(lo,k[3])});
- const pad=(hi-lo)*0.1||1;hi+=pad;lo-=pad;
- const Y=v=>top+(hi-v)/(hi-lo)*(bot-top),bw=plotW/data.length;
- x.font='11px system-ui';
- for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,y=Y(v);x.strokeStyle='#21262d';x.beginPath();x.moveTo(0,y);x.lineTo(plotW,y);x.stroke();x.fillStyle='#8b949e';x.fillText(fmt(v),plotW+6,y+4)}
- data.forEach((k,i)=>{const up=k[4]>=k[1],col=up?'#3fb950':'#f85149';x.strokeStyle=x.fillStyle=col;const cx=i*bw+bw/2;
-  x.lineWidth=1.4;x.beginPath();x.moveTo(cx,Y(k[2]));x.lineTo(cx,Y(k[3]));x.stroke();
-  const y1=Y(Math.max(k[1],k[4])),y2=Y(Math.min(k[1],k[4]));
-  x.fillRect(i*bw+1,y1,Math.max(bw-2,2),Math.max(y2-y1,2));});
- const last=data[data.length-1][4],ly=Y(last);
- x.strokeStyle='#d29922';x.setLineDash([4,4]);x.beginPath();x.moveTo(0,ly);x.lineTo(plotW,ly);x.stroke();x.setLineDash([]);
- x.fillStyle='#d29922';x.fillRect(plotW+2,ly-9,axis-4,18);x.fillStyle='#0d1117';x.font='bold 11px system-ui';x.fillText(fmt(last),plotW+6,ly+4);
- x.fillStyle='#8b949e';x.font='11px system-ui';
- const t0=new Date(data[0][0]*1000),t1=new Date(data[data.length-1][0]*1000);
- x.fillText(t0.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'}),2,H-6);
- const lbl=t1.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'});x.fillText(lbl,plotW-x.measureText(lbl).width,H-6);
-}
-addEventListener('resize',draw);
-let lastTick=null,animFrom=null,animTo=null,animStart=0;
-function animatePrice(to){
- const from=animTo!=null?animTo:to;animFrom=from;animTo=to;animStart=performance.now();
- const step=now=>{const k=Math.min((now-animStart)/600,1),e=1-Math.pow(1-k,3);
-  const v=animFrom+(animTo-animFrom)*e;
-  if(candles.length){candles[candles.length-1][4]=v;
-   candles[candles.length-1][2]=Math.max(candles[candles.length-1][2],v);
-   candles[candles.length-1][3]=Math.min(candles[candles.length-1][3],v);draw()}
-  if(k<1)requestAnimationFrame(step)};
- requestAnimationFrame(step);
-}
-async function live(){
- try{
-  const r=await fetch('https://api.exchange.coinbase.com/products/PAXG-USD/candles?granularity=60');
-  if(!r.ok)throw 0;const rows=await r.json();if(!Array.isArray(rows)||rows.length<2)throw 0;
-  candles=rows.map(r=>[r[0],r[3],r[2],r[1],r[4]]).sort((a,b)=>a[0]-b[0]).slice(-90);
-  liveOk=true;draw();
- }catch(e){if(!liveOk&&candles.length)draw();else if(!candles.length)$('updated').textContent='Harga live gagal, menampilkan snapshot bot…'}
-}
-
-let tickCount=0,lastTickAt=0,activeSource=null,lastBid=null,lastAsk=null;
+let liveOk=false,lastTick=null,tickCount=0,lastTickAt=0,activeSource=null,lastBid=null,lastAsk=null;
 function renderStatus(){
  const ago=lastTickAt?Math.max(0,Math.round((Date.now()-lastTickAt)/1000)):null;
- $('updated').innerHTML='<span style="color:#3fb950">●</span> Live websocket · '+(activeSource||'menghubungkan…')+
+ $('updated').innerHTML='<span style="color:#3fb950">●</span> Harga bot (proxy PAXG) · websocket '+(activeSource||'menghubungkan…')+
   (lastBid?' · bid '+fmt(lastBid)+' · ask '+fmt(lastAsk):'')+
   ' · '+new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB'+
-  (ago!=null?' · tick terakhir '+ago+' dtk lalu (#'+tickCount+')':'')+' · chart 1 menit';
+  (ago!=null?' · tick terakhir '+ago+' dtk lalu (#'+tickCount+')':'');
 }
 setInterval(renderStatus,1000);
 function applyTick(source,p,bid,ask){
  if(!p||isNaN(p))return;
- if(activeSource&&source!==activeSource&&Date.now()-lastTickAt<20000)return; // kunci sumber aktif
+ if(activeSource&&source!==activeSource&&Date.now()-lastTickAt<20000)return;
  activeSource=source;liveOk=true;tickCount++;lastTickAt=Date.now();
  if(bid)lastBid=bid;if(ask)lastAsk=ask;
- const minute=Math.floor(Date.now()/60000)*60;
- if(!candles.length||candles[candles.length-1][0]<minute)candles.push([minute,p,p,p,p]);
- if(candles.length>120)candles=candles.slice(-120);
  const el=$('price');
  el.textContent='$'+fmt(p);
  el.style.color=lastTick==null?'':(p>lastTick?'#3fb950':p<lastTick?'#f85149':'');
  el.style.transition='color .3s';
- animatePrice(p);lastTick=p;renderStatus();
+ lastTick=p;renderStatus();
 }
 function connectWS(name,url,sub,onmsg,ping){
  let delay=2000;
@@ -133,13 +93,13 @@ function startWebsockets(){
   m=>{if(m.type==='ticker')
    applyTick('Coinbase',parseFloat(m.price),parseFloat(m.best_bid),parseFloat(m.best_ask))},null);
 }
-async function tick(){ // fallback REST hanya bila websocket diam >15 dtk
+async function tick(){
  if(Date.now()-lastTickAt<15000)return;
  try{
   const r=await fetch('https://api.exchange.coinbase.com/products/PAXG-USD/ticker');
   if(!r.ok)throw 0;const t=await r.json();
   applyTick('Coinbase REST',parseFloat(t.price),parseFloat(t.bid),parseFloat(t.ask));
- }catch(e){if(!liveOk)$('updated').textContent='Harga live gagal, menampilkan snapshot bot…'}
+ }catch(e){if(!liveOk)$('updated').textContent='Harga bot live gagal, menampilkan snapshot bot…'}
 }
 async function state(){
  try{
@@ -156,7 +116,6 @@ async function state(){
   $('position').style.fontSize=s.position?'15px':'16px';
   if(s.snapshot&&!liveOk){
    $('price').textContent='$'+fmt(s.snapshot.price);
-   candles=agg(s.snapshot.candles);draw();
    $('updated').textContent='Snapshot bot · '+new Date(s.snapshot.time).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB';
   }
   if(s.snapshot)$('indicators').textContent=
@@ -171,6 +130,6 @@ async function state(){
  }catch(e){}
 }
 startWebsockets();renderStatus();
-state().then(async()=>{await live();tick()});
-setInterval(tick,5000);setInterval(live,60000);setInterval(state,60000);
+state().then(tick);
+setInterval(tick,5000);setInterval(state,60000);
 </script></body></html>
