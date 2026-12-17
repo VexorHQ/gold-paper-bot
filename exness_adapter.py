@@ -173,9 +173,19 @@ def write_status(c, result):
         if leverage and fx:
             margin = sum(pos.volume * pos.contract_size * pos.price_current
                          * fx / leverage for pos in positions)
-        # Consistent snapshot: server acc.equity/profit can lag the
-        # positions list; equity must equal balance + floating.
-        floating = sum(p.profit for p in positions)
+        # One consistent snapshot: capture the MT5 tick first, then align
+        # each position's current price/profit to that exact tick, so
+        # price, floating and equity on the dashboard never disagree.
+        tick = capture_tick(c)
+        pos_detail = [position_detail(p) for p in positions]
+        if tick and fx:
+            for pd_ in pos_detail:
+                cur = tick["bid"] if pd_["type"] == "BUY" else tick["ask"]
+                sign = 1 if pd_["type"] == "BUY" else -1
+                pd_["profit"] = round(pd_["profit"] + sign * (cur - pd_["price_current"])
+                                      * pd_["volume"] * 100 * fx, 2)
+                pd_["price_current"] = cur
+        floating = sum(pd_["profit"] for pd_ in pos_detail)
         equity = acc.account.balance + acc.account.credit + floating
         free_margin = equity - margin
         margin_level = (equity / margin * 100) if margin > 0 else 0.0
@@ -218,7 +228,6 @@ def write_status(c, result):
             deals = sorted(deals, key=lambda x: x["time"])[-20:]
         except Exception:
             deals = []
-        tick = capture_tick(c)
         status = {
             "connected": True,
             "server": SERVER,
@@ -234,10 +243,11 @@ def write_status(c, result):
             "fx_usdidr_mt5": round(fx, 2) if fx else None,
             "currency": acc.account.currency,
             "positions": len(positions),
-            "positions_detail": [position_detail(p) for p in positions],
+            "positions_detail": pos_detail,
             "deals": deals,
             "tick": tick,
             "last_sync": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "sync_seq": int(time.time() * 1000),
             "mode": result.get("mode"),
             "events": result.get("events", []),
         }

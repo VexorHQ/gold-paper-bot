@@ -90,92 +90,38 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 
 <div class="card" id="riwayat" style="margin-top:12px"><b>Riwayat deal MT5 (closed)</b><div id="trades" class="sub" style="margin-top:8px">Belum ada trade.</div></div>
 
-<p class="warn">DEMO EXNESS MT5, bukan uang nyata dan bukan bukti profit. Semua angka akun, harga bid/ask, posisi, dan riwayat deal di halaman ini dibaca langsung dari akun MT5 Exness — tidak dihitung ulang dari paper. Modal bot mengikuti saldo demo terbaru (Rp5.000.000), target risk 0,5% = Rp25.000/trade; atas perintah Junes batas risk diabaikan untuk demo — entry selalu diizinkan minimal lot 0,01 walau melebihi budget. Mode agresif demo atas perintah Junes: bebas buka posisi, posisi dibuka saat START searah voting semua indikator (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI, Williams %R, ROC, Ichimoku, Donchian, VWAP, SAR, ATR, tren M5), gate longgar vote |score|≥2/16, RSI 45–75/25–55, cooldown setelah SL 1 menit. SL/TP TETAP: SL 2×ATR, TP RR 1,5. Halt katastrofe 10%/hari, maks 50 entry/hari, tanpa martingale/grid. Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
+<p class="warn">DEMO EXNESS MT5, bukan uang nyata dan bukan bukti profit. Semua angka akun, harga bid/ask, posisi, dan riwayat deal di halaman ini dibaca langsung dari akun MT5 Exness — tidak dihitung ulang dari paper. Modal bot mengikuti saldo demo terbaru (Rp5.000.000), target risk 0,5% = Rp25.000/trade; atas perintah Junes batas risk diabaikan untuk demo — entry selalu diizinkan minimal lot 0,01 walau melebihi budget. Mode agresif demo atas perintah Junes: bebas buka posisi, posisi dibuka saat START searah voting semua indikator (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI, Williams %R, ROC, Ichimoku, Donchian, VWAP, SAR, ATR, tren M5), gate longgar vote |score|≥2/16, RSI 45–75/25–55, cooldown setelah SL 3 menit. SL/TP TETAP: SL 2×ATR, TP RR 1,5. Halt katastrofe 10%/hari, maks 50 entry/hari, tanpa martingale/grid. Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
-let tickCount=0,lastTickAt=0,lastBid=null,lastAsk=null,stateAt=0,lastState=null,lastEx=null,anchor=null,feedBid=null,feedAsk=null,prevShownBid=null;
+let lastBid=null,lastAsk=null,stateAt=0,lastState=null,lastEx=null,lastSeq=0,lastMqttAt=0,prevShownBid=null;
 setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB';renderStatus()},1000);
 function renderStatus(){
- const ago=lastTickAt?Math.round((Date.now()-lastTickAt)/1000):null;
- $('updated').innerHTML='<span class="tickdot"></span>Tick live XAUUSD · bid '+fmt(lastBid,3)+' · ask '+fmt(lastAsk,3)+
- (lastTickAt?' · tick #'+tickCount+' · '+ago+' dtk lalu':' · menghubungkan feed tick…')+
- '<br><span class="sub">Stream langsung dari bot (MQTT) + tick live; angka ter-anchor persis MT5 Exness tiap sync.</span>';
+ const age=lastEx&&lastEx.last_sync?Math.max(0,Math.round((Date.now()-Date.parse(lastEx.last_sync))/1000)):null;
+ $('updated').innerHTML='<span class="tickdot"></span>Harga MT5 Exness XAUUSDm · bid '+fmt(lastBid,3)+' · ask '+fmt(lastAsk,3)+
+ (age!=null?' · sync MT5 '+age+' dtk lalu':' · menghubungkan MT5…')+
+ '<br><span class="sub">Sumber tunggal: akun MT5 Exness. Semua angka dari snapshot sync yang sama, update tiap ±10–15 dtk.</span>';
  if(stateAt){const sec=Math.max(0,Math.round((Date.now()-stateAt)/1000));
   $('q-age').textContent='State bot umur '+sec+' dtk'+(sec>180?' — BASI, cek bot':'');
   $('q-age').className='sub '+(sec>180?'bad':'');}
- if(lastEx&&lastEx.last_sync){const age=Math.max(0,Math.round((Date.now()-Date.parse(lastEx.last_sync))/1000));
-  $('ex-sync').textContent=new Date(lastEx.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+age+' dtk';}
+ if(lastEx&&lastEx.last_sync){const a=Math.max(0,Math.round((Date.now()-Date.parse(lastEx.last_sync))/1000));
+  $('ex-sync').textContent=new Date(lastEx.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+a+' dtk';}
 }
-function renderTick(){
- if(!anchor||feedBid==null)return;
- const dBid=feedBid-anchor.feedBid, dAsk=(feedAsk??feedBid)-anchor.feedAsk;
- const bid=anchor.bid+dBid, ask=anchor.ask+dAsk;
- lastBid=bid;lastAsk=ask;
- const el=$('price');el.textContent=fmt(bid,3);
- if(prevShownBid!=null&&bid!==prevShownBid){el.className='price '+(bid>prevShownBid?'up':'dn');}
- prevShownBid=bid;
- const pos=anchor.pos;
- let dProfit=0;
- if(pos){
-  const cur=pos.price_current+(pos.type==='BUY'?dBid:dAsk);
-  const fx=anchor.fx||18392;
-  dProfit=(pos.type==='BUY'?1:-1)*(cur-pos.price_current)*pos.volume*100*fx;
-  $('pos-now').textContent=fmt(cur,3);
-  const pf=pos.profit+dProfit;
-  $('pos-float').textContent=(pf>=0?'+':'')+'Rp'+fmt(pf,2);
-  $('pos-float').className='v '+(pf>=0?'pos':'neg');
-  $('pos-dist').textContent=(pos.sl?fmt(Math.abs(cur-pos.sl),3):'—')+' / '+(pos.tp?fmt(Math.abs(pos.tp-cur),3):'—');
- }
- const eq=anchor.equity+dProfit, pr=anchor.profit+dProfit;
- $('equity').textContent='Rp'+fmt(eq,2);$('equity').className='v '+(pr>=0?'pos':'neg');
- $('daypnl').textContent=(pr>=0?'+':'')+'Rp'+fmt(pr,2);$('daypnl').className='v '+(pr>=0?'pos':'neg');
- $('ex-balance').textContent=fmt(anchor.balance,2)+' / '+fmt(eq,2)+' IDR';
- $('ex-margin').textContent=fmt(anchor.margin,2)+' / '+fmt(eq-anchor.margin,2)+' IDR';
- renderStatus();
-}
-async function tick(){try{
- const t=await(await fetch('https://biquote.io/api/XAUUSD?t='+Date.now(),{cache:'no-store'})).json();
- // Reject stale quotes: a frozen feed made every number look dead.
- const age=t&&t.timestamp?Date.now()-Date.parse(t.timestamp):0;
- if(t&&t.bid&&!t.stale&&age<15000){feedBid=t.bid;feedAsk=t.ask;tock();}
-}catch(e){}}
-// Live gold tick websocket (delta only, anchored to exact MT5 price).
-function coinbaseTick(){
- try{
-  const ws=new WebSocket('wss://ws-feed.exchange.coinbase.com');
-  ws.onopen=()=>ws.send(JSON.stringify({type:'subscribe',product_ids:['PAXG-USD'],channels:['ticker']}));
-  ws.onmessage=ev=>{try{const m=JSON.parse(ev.data);
-   if(m.type==='ticker'&&m.best_bid){feedBid=parseFloat(m.best_bid);feedAsk=parseFloat(m.best_ask||m.best_bid);tock();}
-  }catch(e){}};
-  ws.onclose=()=>setTimeout(coinbaseTick,3000);
-  ws.onerror=()=>{try{ws.close()}catch(e){}};
- }catch(e){setTimeout(coinbaseTick,5000);}
-}
-function tock(){tickCount++;lastTickAt=Date.now();
- if(!anchor){lastBid=feedBid;lastAsk=feedAsk;$('price').textContent=fmt(feedBid,3);renderStatus();return;}
- renderTick();}
-async function state(){try{
- const s=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/state/state.json?t='+Date.now(),{cache:'no-store'})).json();renderState(s);
-}catch(e){}}
 function renderState(s){try{const sn=s.snapshot||{};
  const tNew=sn.time?Date.parse(sn.time):0;
- if(tNew&&stateAt&&tNew<stateAt)return; // never let cached data overwrite newer stream
+ if(tNew&&stateAt&&tNew<=stateAt)return; // monotonic: never overwrite with same/older generation
  lastState=s;
  stateAt=sn.time?Date.parse(sn.time):0;
  $('q-bot').innerHTML=sn.paused?'<span class="bad">PAUSE</span>':'<span class="ok">Jalan · agresif demo</span>';
  $('q-halt').textContent=sn.halted?'HALT katastrofe 10% kena':'Halt 10% belum kena · entry '+(sn.entries_today??s.entries_today)+'/50';
- $('q-why').textContent=s.position?'Posisi terbuka, menunggu SL/TP':(sn.main_reason||'Menunggu sinyal');
+ $('q-why').textContent=sn.main_reason||'Menunggu sinyal'; if(typeof sn.enabled==='boolean'){botEnabled=sn.enabled;renderControl();}
  if(sn.trend){const ind=sn.indicators||{};$('indicators').textContent=(ind.score!=null?'Vote '+(ind.score>0?'+':'')+ind.score+'/'+ind.total+' · ':'')+sn.trend.toUpperCase()+' · RSI '+sn.rsi+' · ATR '+sn.atr+(ind.macd_hist!=null?' · MACD '+ind.macd_hist+' · Stoch '+ind.stochastic+' · ADX '+ind.adx:'')+(sn.source?' · '+sn.source:'');}
  if(sn.reasons)$('checklist').innerHTML=sn.reasons.map(r=>'<li><span class="dot '+(r.ok?'y':'n')+'">'+(r.ok?'✓':'!')+'</span><span class="'+(r.ok?'':'bad')+'">'+r.label+'</span></li>').join('');
  renderStatus();
 }catch(e){$('q-bot').innerHTML='<span class="bad">State gagal dimuat</span>'}}
-async function exness(){try{
- const x=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/state/exness.json?t='+Date.now(),{cache:'no-store'})).json();renderExness(x);
-}catch(e){}}
 function renderExness(x){try{
- if(lastEx&&x.last_sync&&lastEx.last_sync&&Date.parse(x.last_sync)<Date.parse(lastEx.last_sync))return;
+ const seq=x.sync_seq||(x.last_sync?Date.parse(x.last_sync):0); if(seq&&seq<=lastSeq)return; if(seq)lastSeq=seq;
  lastEx=x;
  $('ex-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span> · '+x.server+' · '+x.symbol:'<span class="bad">Tidak terhubung</span> · '+x.server;
  const cur=x.currency||'';
@@ -184,7 +130,9 @@ function renderExness(x){try{
  $('equity').textContent='Rp'+fmt(x.equity,2);$('equity').className='v '+((x.profit||0)>=0?'pos':'neg');
  $('daypnl').textContent=((x.profit||0)>=0?'+':'')+'Rp'+fmt(x.profit||0,2);$('daypnl').className='v '+((x.profit||0)>=0?'pos':'neg');
  if(x.tick){lastBid=x.tick.bid;lastAsk=x.tick.ask;
-  $('price').textContent=fmt(x.tick.bid,3);}
+  const el=$('price');el.textContent=fmt(x.tick.bid,3);
+  if(prevShownBid!=null&&x.tick.bid!==prevShownBid)el.className='price '+(x.tick.bid>prevShownBid?'up':'dn');
+  prevShownBid=x.tick.bid;}
  const pos=(x.positions_detail||[])[0];
  if(pos){
   $('q-pos').textContent=pos.type+' '+fmt(pos.volume,2)+' @ '+fmt(pos.price_open,3);
@@ -207,12 +155,6 @@ function renderExness(x){try{
  if(x.deals&&x.deals.length)$('trades').innerHTML='<table><tr><th>Waktu</th><th>Deal</th><th>Harga</th><th>Volume</th><th>Profit MT5</th></tr>'+
   x.deals.slice().reverse().map(d=>'<tr><td>'+new Date(d.time*1000).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Jakarta'})+'</td><td>'+d.action+' #'+d.deal+'</td><td>'+fmt(d.price,3)+'</td><td>'+fmt(d.volume,2)+'</td><td class="'+(d.profit>=0?'pos':'neg')+'">'+(d.profit>=0?'+':'')+'Rp'+fmt(d.profit,2)+'</td></tr>').join('')+'</table>';
  else $('trades').textContent='Belum ada deal closed di MT5.';
- if(x.tick&&(!anchor||anchor.sync!==x.last_sync)){
-  anchor={sync:x.last_sync,bid:x.tick.bid,ask:x.tick.ask,feedBid:feedBid??x.tick.bid,feedAsk:feedAsk??x.tick.ask,
-   equity:x.equity,profit:x.profit||0,balance:x.balance,margin:x.margin||0,fx:x.fx_usdidr_mt5,
-   pos:(x.positions_detail||[])[0]||null};
-  renderTick();
- }
  $('ex-event').textContent=(x.events&&x.events.length)?x.events.join(' · '):'';
  renderStatus();
 }catch(e){$('ex-status').innerHTML='<span class="bad">Status Exness belum tersedia</span>'}}
@@ -223,10 +165,6 @@ function renderControl(msg){
  $('btn-stop').disabled=!botEnabled;
  $('control-status').innerHTML=(botEnabled?'<span class="ok">● BOT START</span>':'<span class="neg">● BOT STOP</span>')+' · '+(msg||'Klik STOP = bot stop entry baru maks ±1 menit, langsung tanpa token. Posisi terbuka tetap dikelola SL/TP.');
 }
-async function controlState(){try{
- const c=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/control.json?t='+Date.now(),{cache:'no-store'})).json();
- botEnabled=c.enabled!==false;renderControl();
-}catch(e){renderControl('Status kontrol gagal dimuat.')}}
 // Direct START/STOP: publish retained MQTT (WSS) to all brokers;
 // bot reads newest retained value each run (<=1 min), no token.
 const MQTT_BROKERS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt','wss://test.mosquitto.org:8081/mqtt'];
@@ -276,8 +214,7 @@ function mqttSubscribe(url){
     if(pkt[0]>>4===3){
      const body=pkt.slice(i);const tlen=(body[0]<<8)|body[1];
      try{const msg=JSON.parse(new TextDecoder().decode(body.slice(2+tlen)));
-      if(msg.state)renderState(msg.state);
-      if(msg.exness)renderExness(msg.exness);
+      lastMqttAt=Date.now();applyPayload(msg);
      }catch(e){}
     }
    }
@@ -286,13 +223,19 @@ function mqttSubscribe(url){
   ws.onerror=()=>{try{ws.close()}catch(e){}};
  }catch(e){setTimeout(()=>mqttSubscribe(url),5000);}
 }
-async function fresh(){try{
- const d=await(await fetch('https://api.github.com/repos/VexorHQ/gold-paper-bot/contents/dashboard.json?ref=state',{cache:'no-store',headers:{'Accept':'application/vnd.github.raw+json'}})).json();
- if(d.state)renderState(d.state); if(d.exness)renderExness(d.exness);
-}catch(e){}}
-state();setInterval(state,15000);exness();setInterval(exness,15000);controlState();setInterval(controlState,10000);tick();setInterval(tick,2000);
-coinbaseTick();
+function applyPayload(d){
+ // One generation at a time: state+exness always from the same sync.
+ if(d.exness)renderExness(d.exness);
+ if(d.state)renderState(d.state);
+}
+async function fresh(){
+ if(Date.now()-lastMqttAt<40000)return; // MQTT stream is primary; GitHub is fallback only
+ try{
+  const d=await(await fetch('https://api.github.com/repos/VexorHQ/gold-paper-bot/contents/dashboard.json?ref=state',{cache:'no-store',headers:{'Accept':'application/vnd.github.raw+json'}})).json();
+  applyPayload(d);
+ }catch(e){}
+}
+renderControl();
 mqttSubscribe('wss://broker.emqx.io:8084/mqtt');
-mqttSubscribe('wss://broker.hivemq.com:8884/mqtt');
-fresh();setInterval(fresh,30000);
+fresh();setInterval(fresh,15000);
 </script></body></html>
