@@ -42,7 +42,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 </nav><p class="sub" style="margin-top:20px">PAPER + DEMO EXNESS<br>XAUUSD · tanpa uang nyata</p></aside>
 <main>
 <div class="top"><h1>Gold Scalper <span class="badge">PAPER + DEMO EXNESS</span></h1><div class="sub" id="clock">— WIB</div></div>
-<div class="sub">Bot scalping XAUUSD · chart TradingView live · strategi EA MT5 · sesi 14.00–03.00 WIB</div>
+<div class="sub">Bot scalping XAUUSD · chart TradingView live · semua data realtime · strategi EA MT5 · sesi 14.00–03.00 WIB</div>
 
 <div class="controls">
 <button class="btn start" id="btn-start" type="button">▶ START BOT</button>
@@ -111,9 +111,9 @@ async function pollPrice(){try{
  const t=await(await fetch('https://biquote.io/api/XAUUSD')).json();
  if(t&&t.mid)applyTick('feed MT5',t.mid,t.bid,t.ask);
 }catch(e){}}
-pollPrice();setInterval(pollPrice,2000);
+pollPrice();setInterval(pollPrice,1000);
 async function state(){try{
- const s=await(await fetch('state.json?t='+Date.now())).json(),sn=s.snapshot||{};
+ const s=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/state.json?t='+Date.now())).json(),sn=s.snapshot||{};
  stateAt=sn.time?Date.parse(sn.time):0;
  const eq=s.equity+(sn.floating||0);
  $('equity').textContent='$'+fmt(eq);$('equity').className='v '+(eq>=1000?'pos':'neg');
@@ -132,7 +132,7 @@ async function state(){try{
  renderStatus();
 }catch(e){$('q-bot').innerHTML='<span class="bad">State gagal dimuat</span>'}}
 async function exness(){try{
- const x=await(await fetch('exness.json?t='+Date.now())).json();
+ const x=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/exness.json?t='+Date.now())).json();
  $('ex-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span> · '+x.server+' · '+x.symbol:'<span class="bad">Tidak terhubung</span> · '+x.server;
  const cur=x.currency||'';
  $('ex-balance').textContent=fmt(x.balance,0)+' / '+fmt(x.equity,0)+' '+cur;
@@ -149,7 +149,7 @@ function renderControl(msg){
  $('control-status').innerHTML=(botEnabled?'<span class="ok">● BOT START</span>':'<span class="neg">● BOT STOP</span>')+' · '+(msg||'STOP = tidak entry baru; posisi terbuka tetap dikelola SL/TP.');
 }
 async function controlState(){try{
- const c=await(await fetch('control.json?t='+Date.now())).json();
+ const c=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/control.json?t='+Date.now())).json();
  botEnabled=c.enabled!==false;renderControl();
 }catch(e){renderControl('Status kontrol gagal dimuat.')}}
 async function setBot(enabled){
@@ -174,7 +174,7 @@ async function setBot(enabled){
   const out=await res.json();
   if(!res.ok)throw new Error(out.message||('HTTP '+res.status));
   botEnabled=enabled;
-  renderControl('Perintah terkirim. Bot menerapkan pada run berikutnya (maks ±5 menit).');
+  renderControl('Perintah terkirim. Bot menerapkan pada run berikutnya (maks ±1 menit).');
  }catch(e){
   if(/401|403|Bad credentials/i.test(e.message))localStorage.removeItem('gs_github_token');
   renderControl('Gagal: '+e.message);
@@ -182,5 +182,5 @@ async function setBot(enabled){
 }
 $('btn-start').onclick=()=>setBot(true);
 $('btn-stop').onclick=()=>setBot(false);
-state();setInterval(state,30000);exness();setInterval(exness,30000);controlState();setInterval(controlState,30000);
+state();setInterval(state,5000);exness();setInterval(exness,5000);controlState();setInterval(controlState,5000);
 </script></body></html>
