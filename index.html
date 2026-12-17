@@ -75,6 +75,10 @@ td:nth-child(1),th:nth-child(1){width:20%}td:nth-child(2),th:nth-child(2){width:
 .filters button.on{background:#e8b93e;color:#171106;border-color:#e8b93e}
 .v,.k,.sub{overflow-wrap:anywhere}input{max-width:100%;font-size:16px}
 .warn{color:#7d8899;font-size:12px;line-height:1.65;margin-top:16px}
+.page{display:none}.page.active{display:block;animation:pagein .28s cubic-bezier(.22,1,.36,1)}
+@keyframes pagein{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.pagehead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:18px 2px 4px}
+.pagehead h2{font-size:22px;margin:0;letter-spacing:-.02em}
 .bottomnav{display:none}
 @media(max-width:760px){
  aside{display:none}main{padding:12px 12px calc(96px + env(safe-area-inset-bottom))}
@@ -82,7 +86,7 @@ td:nth-child(1),th:nth-child(1){width:20%}td:nth-child(2),th:nth-child(2){width:
  .card .grid{grid-template-columns:repeat(2,minmax(0,1fr))}#exness .grid{grid-template-columns:minmax(0,1fr)}
  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
  .price{font-size:44px}table{font-size:11px}td,th{padding:7px 2px}.grid .v{font-size:18px}
- #riwayat>div:last-child{flex-wrap:wrap}#hist-page{order:-1;flex:1 1 100%;text-align:center}
+ #riwayat-card>div:last-child{flex-wrap:wrap}#hist-page{order:-1;flex:1 1 100%;text-align:center}
  .bottomnav{display:flex;position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:30;background:rgba(16,20,28,.86);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:6px;box-shadow:0 14px 40px rgba(0,0,0,.5)}
  .bottomnav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;color:#97a3b6;text-decoration:none;font-size:10px;font-weight:700;padding:7px 2px;border-radius:14px;min-height:48px;justify-content:center}
  .bottomnav a svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2}
@@ -92,10 +96,10 @@ td:nth-child(1),th:nth-child(1){width:20%}td:nth-child(2),th:nth-child(2){width:
 </style></head><body><div class="layout">
 <aside><div class="logo">Gold <span>Scalper</span></div>
 <nav class="nav">
-<a class="on" href="#"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 4"/></svg>Dashboard</a>
-<a href="#status"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Status bot</a>
-<a href="#statistik"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Statistik</a>
-<a href="#riwayat"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Riwayat</a>
+<a class="on" data-page-link="harga" href="#harga"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 4"/></svg>Harga</a>
+<a data-page-link="statistik" href="#statistik"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Statistik</a>
+<a data-page-link="indikator" href="#indikator"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Indikator</a>
+<a data-page-link="riwayat" href="#riwayat"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Riwayat</a>
 </nav><p class="sub" style="margin-top:20px">DEMO EXNESS MT5<br>XAUUSDm · data persis MT5</p></aside>
 <main>
 <div class="top"><h1>Gold Scalper <span class="badge">DEMO EXNESS MT5</span></h1><div class="sub" id="clock">— WIB</div></div>
@@ -105,6 +109,8 @@ td:nth-child(1),th:nth-child(1){width:20%}td:nth-child(2),th:nth-child(2){width:
 <div style="font-weight:800">Pasang jadi aplikasi di iPhone</div>
 <div class="sub" style="margin-top:4px">Di Safari: ketuk tombol <b>Bagikan</b> (kotak + panah ke atas) → <b>Tambahkan ke Layar Utama</b> → <b>Tambah</b>. Sesudah itu Gold Scalper terbuka layar penuh seperti aplikasi, data tetap realtime dari MT5.</div>
 <button class="btn start" id="pwaHintClose" style="min-height:44px;margin-top:10px">Mengerti</button></div>
+<section class="page active" data-page="harga" aria-label="Harga">
+<div class="pagehead"><h2>Harga &amp; Posisi</h2><span class="sub">Live MT5</span></div>
 <div class="controls">
 <button class="btn start" id="btn-start" type="button">▶ START BOT</button>
 <button class="btn stop" id="btn-stop" type="button">■ STOP BOT</button>
@@ -127,7 +133,7 @@ td:nth-child(1),th:nth-child(1){width:20%}td:nth-child(2),th:nth-child(2){width:
 <div class="card"><div class="k">3 · Status entry agresif?</div><div class="v" id="q-why" style="font-size:15px">—</div></div>
 </div>
 
-<div class="card hero" id="harga"><div class="sym">XAUUSDm · EMAS · MT5 EXNESS</div>
+<div class="card hero" id="harga-card"><div class="sym">XAUUSDm · EMAS · MT5 EXNESS</div>
 <div class="price" id="price">—</div>
 <div class="sub" id="updated">Harga XAUUSDm MT5 Exness menghubungkan…</div>
 <div class="chips"><span class="chip">Bid <b id="chip-bid">—</b></span><span class="chip">Ask <b id="chip-ask">—</b></span><span class="chip">Spread <b id="chip-spread">—</b></span><span class="chip">Vote <b id="chip-vote">—</b></span><span class="chip">Tren <b id="chip-trend">—</b></span></div>
@@ -150,11 +156,15 @@ td:nth-child(1),th:nth-child(1){width:20%}td:nth-child(2),th:nth-child(2){width:
 <div style="grid-column:1/-1"><div class="k">Posisi harga di antara SL ↔ TP</div><div class="sltp"><i id="pos-progress" style="left:50%"></i></div><div class="meterlbl"><span>SL</span><span id="pos-progress-lbl">—</span><span>TP</span></div></div>
 <div><div class="k">Dibuka / durasi</div><div class="v" id="pos-opened" style="font-size:16px">—</div></div>
 </div></div>
-<div class="card" id="indikator"><div class="k">Voting semua indikator · tren · RSI · ATR</div><div class="v" id="indicators" style="font-size:16px">—</div><div class="votes" id="votes"></div></div>
 </div>
 
-<div class="card" id="statistik" style="margin-bottom:12px"><h2>Statistik performa</h2>
-<div class="sub">Dihitung dari riwayat posisi closed MT5 — angka yang sama dengan tabel riwayat di bawah.</div>
+<p class="warn">DEMO EXNESS MT5, bukan uang nyata dan bukan bukti profit. Semua angka akun, harga bid/ask, posisi, dan riwayat deal di halaman ini dibaca langsung dari akun MT5 Exness — tidak dihitung ulang dari paper. Modal bot mengikuti saldo demo terbaru (Rp5.000.000), target risk 0,5% = Rp25.000/trade; atas perintah Junes batas risk diabaikan untuk demo — entry selalu diizinkan minimal lot 0,01 walau melebihi budget. Mode agresif demo atas perintah Junes: bebas buka posisi, posisi dibuka saat START searah voting semua indikator (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI, Williams %R, ROC, Ichimoku, Donchian, VWAP, SAR, ATR, tren M5), arah dianalisis dulu dari voting indikator, lalu posisi langsung dibuka setiap kali flat selama START. Anti-chase dicabut; tanpa gate vote minimum, RSI, sesi, cooldown, kuota entry, atau halt entry. SL/TP TETAP: SL 2×ATR, TP RR 1,5, tanpa martingale/grid. Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
+</section>
+
+<section class="page" data-page="statistik" aria-label="Statistik">
+<div class="pagehead"><h2>Statistik</h2><span class="sub">Dari riwayat MT5</span></div>
+<div class="card" id="statistik-card" style="margin-bottom:12px"><h2>Statistik performa</h2>
+<div class="sub">Dihitung dari riwayat posisi closed MT5 — angka yang sama dengan tabel di page Riwayat.</div>
 <div class="stats">
 <div><div class="k">Win rate</div><div class="v" id="st-winrate">—</div></div>
 <div><div class="k">Profit factor</div><div class="v" id="st-pf">—</div></div>
@@ -178,10 +188,19 @@ td:nth-child(1),th:nth-child(1){width:20%}td:nth-child(2),th:nth-child(2){width:
 <div><div class="k">Sync terakhir</div><div class="v" id="ex-sync" style="font-size:16px">—</div></div>
 </div><div class="sub" id="ex-event" style="margin-top:8px"></div></div>
 
+</section>
+
+<section class="page" data-page="indikator" aria-label="Indikator">
+<div class="pagehead"><h2>Indikator</h2><span class="sub">Voting 16 indikator</span></div>
+<div class="card" id="indikator-card" style="margin:12px 0"><div class="k">Voting semua indikator · tren · RSI · ATR</div><div class="v" id="indicators" style="font-size:16px">—</div><div class="votes" id="votes"></div></div>
 <div class="card" id="status"><b>Status sinyal — checklist entry</b>
 <ul class="check" id="checklist"><li class="sub">Memuat status bot…</li></ul></div>
 
-<div class="card" id="riwayat" style="margin-top:12px"><h2>Riwayat posisi MT5 (closed)</h2>
+</section>
+
+<section class="page" data-page="riwayat" aria-label="Riwayat">
+<div class="pagehead"><h2>Riwayat</h2><span class="sub">10 per halaman</span></div>
+<div class="card" id="riwayat-card" style="margin-top:12px"><h2>Riwayat posisi MT5 (closed)</h2>
 <div class="filters" id="hist-filters">
 <button type="button" data-f="all" class="on">Semua</button><button type="button" data-f="win">Win</button><button type="button" data-f="loss">Loss</button><button type="button" data-f="BUY">BUY</button><button type="button" data-f="SELL">SELL</button>
 </div><div id="trades" class="sub" style="margin-top:8px">Belum ada trade.</div>
@@ -191,13 +210,13 @@ td:nth-child(1),th:nth-child(1){width:20%}td:nth-child(2),th:nth-child(2){width:
 <button class="btn start" id="hist-next" type="button" style="flex:1;min-height:44px">10 berikutnya →</button>
 </div></div>
 
-<p class="warn">DEMO EXNESS MT5, bukan uang nyata dan bukan bukti profit. Semua angka akun, harga bid/ask, posisi, dan riwayat deal di halaman ini dibaca langsung dari akun MT5 Exness — tidak dihitung ulang dari paper. Modal bot mengikuti saldo demo terbaru (Rp5.000.000), target risk 0,5% = Rp25.000/trade; atas perintah Junes batas risk diabaikan untuk demo — entry selalu diizinkan minimal lot 0,01 walau melebihi budget. Mode agresif demo atas perintah Junes: bebas buka posisi, posisi dibuka saat START searah voting semua indikator (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI, Williams %R, ROC, Ichimoku, Donchian, VWAP, SAR, ATR, tren M5), arah dianalisis dulu dari voting indikator, lalu posisi langsung dibuka setiap kali flat selama START. Anti-chase dicabut; tanpa gate vote minimum, RSI, sesi, cooldown, kuota entry, atau halt entry. SL/TP TETAP: SL 2×ATR, TP RR 1,5, tanpa martingale/grid. Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
+</section>
 </main></div>
 <nav class="bottomnav">
-<a class="on" href="#harga"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 4"/></svg>Harga</a>
-<a href="#statistik"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Statistik</a>
-<a href="#indikator"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Indikator</a>
-<a href="#riwayat"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Riwayat</a>
+<a class="on" data-page-link="harga" href="#harga"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 4"/></svg>Harga</a>
+<a data-page-link="statistik" href="#statistik"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Statistik</a>
+<a data-page-link="indikator" href="#indikator"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Indikator</a>
+<a data-page-link="riwayat" href="#riwayat"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Riwayat</a>
 </nav>
 <script>
 const $=id=>document.getElementById(id);
@@ -458,6 +477,30 @@ fresh();setInterval(fresh,15000);
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); });
   }
+})();
+</script>
+<script>
+(function(){
+  var PAGES=['harga','statistik','indikator','riwayat'];
+  function current(){
+    var h=(location.hash||'').replace('#','');
+    return PAGES.indexOf(h)>=0?h:'harga';
+  }
+  function show(scroll){
+    var page=current();
+    document.querySelectorAll('.page').forEach(function(el){
+      el.classList.toggle('active',el.getAttribute('data-page')===page);
+    });
+    document.querySelectorAll('[data-page-link]').forEach(function(el){
+      var on=el.getAttribute('data-page-link')===page;
+      el.classList.toggle('on',on);
+      if(on)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');
+    });
+    document.title='Gold Scalper — '+page.charAt(0).toUpperCase()+page.slice(1);
+    if(scroll)window.scrollTo({top:0,behavior:'instant'});
+  }
+  window.addEventListener('hashchange',function(){show(true);});
+  show(false);
 })();
 </script>
 </body></html>
