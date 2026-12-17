@@ -28,6 +28,7 @@ EXNESS = os.path.join(HERE, "exness.json")
 FX = 16700.0  # USDIDR, refreshed in main()
 SPREAD = 0.30
 SOURCE = "biquote"
+MARKET_TS = 0
 RISK_PCT = 0.005
 HALT_PCT = 0.10  # snapshot label only; no longer blocks always-open demo entry
 SL_COOLDOWN_SEC = 0  # always-open: no waiting after SL
@@ -193,12 +194,14 @@ def margin_ok(price):
     try:
         ex = json.load(open(EXNESS))
         if time.time() - datetime.fromisoformat(ex["last_sync"].replace("Z","+00:00")).timestamp() > 300:
-            return True
+            return False  # stale margin data: do not entry blind
         lev = float(ex.get("leverage") or 100)
         need = lot_setting() * 100 * price * FX / lev
-        return need <= float(ex.get("free_margin", 1e18))
+        if ex.get("free_margin") is None:
+            return False
+        return need <= float(ex["free_margin"])
     except Exception:
-        return True
+        return False
 
 def load_state():
     if os.path.exists(STATE):
@@ -298,7 +301,7 @@ def process(st, cs, price, now_ts, m5=()):
             # Analyze direction first; indicator vote is authoritative.
             sig = _vd
         if (sig != "none" and not st["position"]
-                and a[i] > 0 and bot_enabled() and margin_ok(cl) and SOURCE.startswith("Exness")):
+                and a[i] > 0 and bot_enabled() and margin_ok(cl) and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
             dist = 2.0 * a[i]  # wider SL: 1.5xATR was noise-stopped 6/7
@@ -329,12 +332,12 @@ def process(st, cs, price, now_ts, m5=()):
     # Whenever bot is START/enabled and flat with fresh data, open a
     # position immediately in the all-indicator vote direction.
     # SL/TP kept exactly: SL 1.5xATR, TP RR1.5.
-    ind_dir, ind_score, ind_detail = indicator_vote(cs, m5) if len(cs) >= 60 else ("long", 0, {})
+    ind_dir, ind_score, ind_detail = indicator_vote(cs, m5) if len(cs) >= 60 else ("none", 0, {})
     st["_indicators"] = ind_detail
     daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
-    fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60
+    fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60 and now_ts - MARKET_TS < 45
     rsi_ok = True  # RSI is analyzed in the vote, not an entry blocker
-    if (not st["position"] and bot_enabled() and fresh and margin_ok(price) and a[-1] > 0 and SOURCE.startswith("Exness")):
+    if (not st["position"] and ind_dir in ("long", "short") and bot_enabled() and fresh and margin_ok(price) and a[-1] > 0 and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
         d = 1 if ind_dir == "long" else -1
         entry = price + d * SPREAD / 2
         dist = 2.0 * a[-1]
@@ -380,7 +383,7 @@ def process(st, cs, price, now_ts, m5=()):
       ("arah",f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator",True),
       ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} — tanpa gate minimum",True),
       ("sltp","SL 2×ATR + TP RR 1,5 + time-exit 60m",True),
-      ("rsi",f"RSI {r[-1]:.1f} ikut dianalisis — bukan penghalang entry",True),
+      ("rsi",f"RSI {(r[-1] if r else 50):.1f} ikut dianalisis — bukan penghalang entry",True),
       ("margin","Margin cukup untuk lot "+f"{lot_setting():.2f}",margin_ok(price)),
       ("posisi","Posisi terbuka" if st["position"] else "Flat — langsung open posisi run ini",True),
       ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
@@ -395,7 +398,7 @@ def process(st, cs, price, now_ts, m5=()):
     return events, floating
 
 def main():
-    global SPREAD, SOURCE, FX
+    global SPREAD, SOURCE, FX, MARKET_TS
     st = load_state()
     now = datetime.now(timezone.utc)
     today = datetime.fromtimestamp(time.time()+4*3600, timezone.utc).strftime("%Y-%m-%d")  # day resets 03:00 WIB
@@ -435,7 +438,7 @@ def main():
         if time.time() - mk["ts"] < 180 and mk["candles_1m"]:
             cs = [tuple(c) for c in mk["candles_1m"] if c[0] + 60 <= time.time()]
             m5 = [tuple(c) for c in mk["candles_5m"]]
-            price = float(mk["price"]); SOURCE = "Exness XAUUSDm"
+            price = float(mk["price"]); SOURCE = "Exness XAUUSDm"; MARKET_TS = mk["ts"]
             if mk.get("spread"):
                 SPREAD = round(float(mk["spread"]), 3)
     except Exception:

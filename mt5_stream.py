@@ -117,6 +117,8 @@ def control_listener():
                         ts = int(parts[1]) if len(parts) > 1 else 0
                     except Exception:
                         ts = 0
+                    if ts > int(time.time()) + 300:
+                        continue
                     if topic == mq.TOPIC and parts[0] in ("start", "stop"):
                         cpath = os.path.join(HERE, "control.json")
                         cur = {}
@@ -219,6 +221,8 @@ def main():
             c.start_tick_listener()
             log("MT5 tick listener live", SYMBOL)
             last_retain = 0
+            connect_at = time.time()
+            ticks_at_connect = stats["ticks"]
             while True:
                 time.sleep(2)
                 write_status()
@@ -232,8 +236,10 @@ def main():
                         "seq": seq[0], "recv_ms": stats["last_tick_ms"],
                         "symbol": SYMBOL, "session": SESSION, "retained": True}).encode(),
                         retain=True)
-                if time.time() * 1000 - stats["last_tick_ms"] > 20000 \
-                        and stats["ticks"] > 0:
+                if (time.time() * 1000 - stats["last_tick_ms"] > 20000
+                        and stats["ticks"] > 0) or (
+                        stats["ticks"] == ticks_at_connect
+                        and time.time() - connect_at > 20):
                     log("no tick 20s, reconnecting MT5")
                     break
             try:

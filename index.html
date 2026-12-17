@@ -477,7 +477,7 @@ function renderState(s){try{const sn=s.snapshot||{};
  lastState=s;
  stateAt=sn.time?Date.parse(sn.time):0;
  $('q-bot').innerHTML=sn.paused?'<span class="bad">PAUSE</span>':'<span class="ok">Jalan · agresif demo</span>';
- $('q-halt').textContent=sn.halted?'HALT katastrofe 10% kena':'Halt 10% belum kena · entry '+(sn.entries_today??s.entries_today)+'/50';
+ $('q-halt').textContent='Entry hari ini '+(sn.entries_today??s.entries_today)+' · tanpa kuota/halt (mode agresif demo)';
  $('q-why').textContent=sn.main_reason||'Menunggu sinyal'; if(typeof sn.enabled==='boolean'){
   if(pendingControl&&sn.enabled===pendingControl.enabled)pendingControl=null;
   if(!pendingControl){botEnabled=sn.enabled;renderControl();}

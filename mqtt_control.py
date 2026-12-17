@@ -178,7 +178,8 @@ def _read_one(broker, topic, wait):
                     if pkt[0] >> 4 == 3:
                         body = pkt[i:]
                         tlen = struct.unpack(">H", body[:2])[0]
-                        found.append((body[2+tlen:].decode(errors="replace"), host)); break
+                        found.append((body[2+tlen:].decode(errors="replace"), host))
+                        return found
         except Exception:
             pass
     return found
@@ -234,6 +235,11 @@ if __name__ == "__main__":
         val = raw_val.split(":", 1)[0]
         try: retained_ts = int(raw_val.split(":", 1)[1])
         except Exception: retained_ts = 0
+        if retained_ts > int(time.time()) + 300:
+            print(json.dumps({"ok": False, "error": "control ts in future, ignored"}))
+            try: _lot_thread.result(timeout=8)
+            except Exception: pass
+            sys.exit(0)
         if val in ("start", "stop"):
             enabled = val == "start"
             cur = {}

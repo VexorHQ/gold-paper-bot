@@ -14,20 +14,22 @@ fi
 T_START=$(date +%s)
 # Control read in parallel with the adapter (bot reads control.json
 # seconds later); serially it added ~3-10s of lag every cycle.
-timeout 15 python3 mqtt_control.py sync >/dev/null 2>&1 9>&- &
-CONTROL_PID=$!
+timeout 15 python3 mqtt_control.py sync >/dev/null 2>&1 || true
 if ! (exec 3<>/dev/tcp/127.0.0.1/18080) 2>/dev/null; then
   nohup python3 ~/workspace/mt5-exness/proxy_fwd.py > ~/workspace/mt5-exness/proxy_fwd.log 2>&1 9>&- &
   sleep 2
 fi
 # True realtime tick daemon watchdog: persistent MT5 tick -> MQTT stream.
-if ! pgrep -f "mt5_stream.py" >/dev/null 2>&1; then
+if ! pgrep -f "[m]t5_stream.py" >/dev/null 2>&1; then
+  nohup .venv/bin/python mt5_stream.py >> .stream.log 2>&1 9>&- &
+elif [ -f .stream-status.json ] && [ $(( $(date +%s) - $(stat -c %Y .stream-status.json) )) -gt 30 ]; then
+  pkill -f "[m]t5_stream.py" || true
+  sleep 1
   nohup .venv/bin/python mt5_stream.py >> .stream.log 2>&1 9>&- &
 fi
 # No paper-only fallback on adapter failure: opening paper without
 # MT5 mirror desyncs bot vs demo. Next cycle retries.
 EXNESS_LIVE_ORDERS=1 timeout 60 .venv/bin/python exness_adapter.py all >> .adapter.log 2>&1 || echo "$(date -u +%FT%TZ) adapter failed rc=$?" >> .adapter.log
-wait $CONTROL_PID 2>/dev/null || true
 echo "$(date -u +%FT%TZ) total_s=$(( $(date +%s) - T_START ))" >> .timing.log
 tail -n 200 .timing.log > .timing.tmp && mv .timing.tmp .timing.log
 tail -c 200000 .adapter.log > .adapter.tmp && mv .adapter.tmp .adapter.log

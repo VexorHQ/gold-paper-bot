@@ -1,5 +1,12 @@
-# Gold Scalper — Paper Bot XAUUSD
-Paper trading bot mirroring GoldScalper EA MT5 v1.01.
-Data: XAUUSD spot via biquote MT5 feed, aligned with TradingView OANDA:XAUUSD chart. No real orders, no real money.
-Dashboard: https://vexorhq.github.io/gold-paper-bot/
-Bot checks every 5 minutes via cron; state.json is the paper account.
+# Gold Scalper — bot XAUUSD demo Exness MT5
+
+Bot scalping agresif demo: data candle/tick langsung dari Exness
+XAUUSDm via mt5direct, voting 16 indikator, selalu open posisi saat
+START (arah dianalisis dulu), SL 2xATR + TP RR 1,5 + time-exit 60m,
+lot diatur dari dashboard (0,01-0,10). Posisi dimirror ke akun DEMO
+Exness MT5 (bukan uang nyata). Dashboard PWA realtime:
+https://vexorhq.github.io/gold-paper-bot/
+
+Siklus: cron 5 menit menjalankan run_all.sh berulang (loop 270 dtk):
+kontrol START/STOP+lot via MQTT -> feed Exness -> bot -> mirror demo
+-> stream dashboard MQTT + fallback GitHub state branch.

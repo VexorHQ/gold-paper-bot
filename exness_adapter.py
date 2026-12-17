@@ -127,6 +127,13 @@ def info(c):
     return out
 
 
+def retcode_ok(res):
+    """MT5 trade retcodes: 10008 placed, 10009 done, 10010 partial.
+    Anything else (e.g. 10036 INVALID_ORDER seen live) is a failure,
+    even when no exception was raised."""
+    rc = getattr(res, "retcode", None)
+    return rc in (10008, 10009, 10010)
+
 def lots_for(c, equity, dist, fx=16700.0):
     """Equity IDR; XAUUSDm 1 lot=100oz, $1 move=$100/lot=fx*100 IDR.
     Junes 17 Dec 2026 "Abaikan risk": demo entry is always allowed at
@@ -341,6 +348,7 @@ def write_status(c, result):
                 and prev_status.get("history_stats")
                 and all("net_profit" in d for d in prev_deals)
                 and prev_status.get("positions") == len(positions)
+                and prev_status.get("balance") == acc.account.balance
                 and prev_tickets == cur_tickets
                 and cache_age < 300):
             deals = prev_deals
@@ -507,7 +515,16 @@ def sync(c):
     for p in stale:
         try:
             res = c.close_position(SYMBOL, p.ticket, pos_type=p.type or "BUY")
-            events.append(f"closed stale demo ticket {p.ticket} ({p.comment}): {res}")
+            try:
+                c.init_trading()
+            except Exception:
+                pass
+            still = [q for q in c.get_positions() if q.ticket == p.ticket]
+            if still and not retcode_ok(res):
+                stale_failed = True
+                events.append(f"stale close FAILED {p.ticket}: {res}")
+            else:
+                events.append(f"closed stale demo ticket {p.ticket} ({p.comment}): {res}")
         except Exception as e:
             stale_failed = True
             events.append(f"stale close failed {p.ticket}: {e}")
@@ -570,23 +587,60 @@ def sync(c):
             return {"mode": "sync-live-demo", "events": events,
                     "paper_position": None, "real_positions": len(real)}
         if beyond:
-            events.append("skip open: price already beyond SL/TP (stale paper entry)")
+            # Deadlock fix: paper thinks it is open, MT5 flat, price
+            # already through SL/TP. Close paper at the crossed level
+            # so the next run opens a fresh analysed position.
+            d = 1 if paper["side"] == "long" else -1
+            mid = (tick["bid"] + tick["ask"]) / 2
+            hit_tp = (mid >= paper["tp"]) if d > 0 else (mid <= paper["tp"])
+            exit_px = paper["tp"] if hit_tp else paper["sl"]
+            fx = float(paper.get("fx_usdidr") or st.get("fx_usdidr") or 16700)
+            pnl = round(((exit_px - paper["entry"]) * d) * paper["units"] * fx, 2)
+            trade = dict(paper)
+            trade.update({"exit": exit_px, "reason": "TP" if hit_tp else "SL",
+                          "pnl": pnl,
+                          "closed": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())})
+            st["trades"] = (st.get("trades") or []) + [trade]
+            st["equity"] = round(st.get("equity", 0) + pnl, 2)
+            st["position"] = None
+            tmp = STATE + ".tmp"
+            with open(tmp, "w") as fh:
+                json.dump(st, fh)
+            os.replace(tmp, STATE)
+            events.append(f"price beyond SL/TP; paper closed {trade['reason']} @ {exit_px:.2f} pnl Rp{pnl:,.0f}, fresh entry next run")
+            return {"mode": "sync-live-demo", "events": events,
+                    "paper_position": None, "real_positions": len(real)}
+        # Volume from the paper position itself, not lot.json re-read:
+        # changing lot between entry and sync must not desync MT5.
+        lots = round(min(0.10, max(0.01, float(paper.get("units", 1)) / 100.0)), 2)
+        budget = st["equity"] * RISK_PCT
+        if not tick:
+            events.append("skip open: no MT5 tick to validate SL/TP")
             return {"mode": "sync-live-demo", "events": events,
                     "paper_position": paper["side"], "real_positions": len(real)}
-        dist = paper["risk_dist"]
-        lots, budget = lots_for(c, st["equity"], dist, st.get("fx_usdidr", 16700.0))
         fn = c.buy if paper["side"] == "long" else c.sell
         res = fn(SYMBOL, lots, sl=round(paper["sl"], 2),
                  tp=round(paper["tp"], 2), comment=tag)
-        events.append(f"opened demo {paper['side']} {lots} lot sl {paper['sl']:.2f} tp {paper['tp']:.2f} (risk cap ignored per Junes, budget Rp{budget:,.0f}): {res}")
+        try:
+            c.init_trading()
+        except Exception:
+            pass
+        opened = [q for q in c.get_positions()
+                  if getattr(q, "symbol", "") == SYMBOL
+                  and str(getattr(q, "comment", "")) == tag]
+        if opened or retcode_ok(res):
+            events.append(f"opened demo {paper['side']} {lots} lot sl {paper['sl']:.2f} tp {paper['tp']:.2f} (risk cap ignored per Junes, budget Rp{budget:,.0f}): {res}")
+        else:
+            events.append(f"open demo FAILED {paper['side']} {lots} lot: {res}")
     elif paper and matching:
         p = matching[0]
         want_sl = round(p.price_open, 2) if paper.get("be") else round(paper["sl"], 2)
         if abs((p.sl or 0) - want_sl) > 0.005 or abs((p.tp or 0) - round(paper["tp"], 2)) > 0.005:
             try:
-                c.modify_sl_tp(SYMBOL, p.ticket, sl=want_sl,
-                               tp=round(paper["tp"], 2))
-                events.append("SL/TP synced to MT5")
+                res = c.modify_sl_tp(SYMBOL, p.ticket, sl=want_sl,
+                                     tp=round(paper["tp"], 2))
+                events.append("SL/TP synced to MT5" if retcode_ok(res)
+                              else f"sl/tp sync FAILED: {res}")
             except Exception as e:
                 events.append(f"sl/tp sync failed: {e}")
         else:
