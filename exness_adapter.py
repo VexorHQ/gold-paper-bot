@@ -103,9 +103,13 @@ def lots_for(c, equity, dist, fx=16700.0):
     Junes 17 Dec 2026 "Abaikan risk": demo entry is always allowed at
     the 0.01 min lot, even when that exceeds the 0.5% risk budget."""
     budget = equity * RISK_PCT
-    raw = budget / (dist * 100.0 * fx)
-    lots = int(raw / 0.01) * 0.01
-    return round(max(lots, 0.01), 2), budget
+    try:
+        lot = round(float(json.load(open(os.path.join(HERE, "lot.json")))["lot"]), 2)
+        if 0.01 <= lot <= 0.10:
+            return lot, budget
+    except Exception:
+        pass
+    return 0.01, budget
 
 
 def capture_tick(c, wait=3.0):
@@ -230,7 +234,7 @@ def write_status(c, result):
                                   "profit": d.profit, "sl": d.sl, "tp": d.tp,
                                   "position_id": d.position_id,
                                   "comment": d.comment})
-            deals = sorted(deals, key=lambda x: x["time"])[-20:]
+            deals = sorted(deals, key=lambda x: x["time"])[-100:]
         except Exception:
             deals = []
         status = {

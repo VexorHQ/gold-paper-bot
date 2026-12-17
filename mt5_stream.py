@@ -65,10 +65,86 @@ class Publisher:
         return False
 
 
+def control_listener():
+    """Live START/STOP + lot commands from dashboard (retained MQTT on
+    public brokers proved unreliable for new topics; live delivery is
+    instant). Writes control.json / lot.json with timestamp guard."""
+    import struct
+    import mqtt_control as mq
+    while True:
+        try:
+            host, port, path = mq.BROKERS[0]
+            ws = mq.WS(host, port, path)
+            mq._connect(ws)
+            ws.send(mq._packet(0x82, struct.pack(">H", 3)
+                               + mq._str(mq.TOPIC) + b"\x00"
+                               + mq._str(mq.LOT_TOPIC) + b"\x00"))
+            ws.sock.settimeout(40)
+            buf = b""
+            last_ping = time.time()
+            while True:
+                if time.time() - last_ping > 20:
+                    ws.send(mq._packet(0xC0, b""))
+                    last_ping = time.time()
+                try:
+                    buf += ws.recv()
+                except Exception:
+                    if time.time() - last_ping > 35:
+                        raise
+                    continue
+                while len(buf) >= 2:
+                    mult, rl, i = 1, 0, 1
+                    while i < len(buf):
+                        rl += (buf[i] & 0x7F) * mult; mult *= 128; i += 1
+                        if not buf[i-1] & 0x80:
+                            break
+                    if len(buf) < i + rl:
+                        break
+                    pkt, buf = buf[:i+rl], buf[i+rl:]
+                    if pkt[0] >> 4 != 3:
+                        continue
+                    body = pkt[i:]
+                    tlen = struct.unpack(">H", body[:2])[0]
+                    topic = body[2:2+tlen].decode(errors="replace")
+                    val = body[2+tlen:].decode(errors="replace")
+                    parts = val.split(":")
+                    try:
+                        ts = int(parts[1]) if len(parts) > 1 else 0
+                    except Exception:
+                        ts = 0
+                    if topic == mq.TOPIC and parts[0] in ("start", "stop"):
+                        cpath = os.path.join(HERE, "control.json")
+                        cur = {}
+                        try: cur = json.load(open(cpath))
+                        except Exception: pass
+                        if ts >= int(cur.get("ts") or 0):
+                            json.dump({"enabled": parts[0] == "start",
+                                       "updated_by": "dashboard-mqtt-live",
+                                       "ts": ts}, open(cpath, "w"), indent=2)
+                            log("control live:", parts[0])
+                    elif topic == mq.LOT_TOPIC:
+                        try:
+                            lot = round(float(parts[0]), 2)
+                        except Exception:
+                            continue
+                        if 0.01 <= lot <= 0.10:
+                            lpath = os.path.join(HERE, "lot.json")
+                            cur = {}
+                            try: cur = json.load(open(lpath))
+                            except Exception: pass
+                            if ts >= int(cur.get("ts") or 0):
+                                json.dump({"lot": lot, "ts": ts}, open(lpath, "w"))
+                                log("lot live:", lot)
+        except Exception as e:
+            log("control listener reconnect:", e)
+            time.sleep(3)
+
+
 def main():
     import exness_adapter as ea
     import mqtt_control as mq
     pub = Publisher()
+    threading.Thread(target=control_listener, daemon=True).start()
     stats = {"ticks": 0, "published": 0, "started": int(time.time()),
              "last_tick_ms": 0, "last_bid": None, "last_ask": None}
     seq = [0]

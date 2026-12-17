@@ -60,6 +60,16 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <button class="btn start" id="btn-start" type="button">▶ START BOT</button>
 <button class="btn stop" id="btn-stop" type="button">■ STOP BOT</button>
 </div>
+<div class="card" style="margin:0 0 12px"><b>Setting lot</b>
+<div class="sub" style="margin:4px 0 10px">Lot dipakai entry berikutnya (0,01–0,10). Margin ±Rp676 ribu per 0,01 lot. Lot besar = profit/rugi per gerakan jauh lebih besar.</div>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+<button class="btn start lot-preset" data-lot="0.01" type="button" style="flex:0 1 76px;min-height:48px">0,01</button>
+<button class="btn start lot-preset" data-lot="0.02" type="button" style="flex:0 1 76px;min-height:48px">0,02</button>
+<button class="btn start lot-preset" data-lot="0.03" type="button" style="flex:0 1 76px;min-height:48px">0,03</button>
+<button class="btn start lot-preset" data-lot="0.05" type="button" style="flex:0 1 76px;min-height:48px">0,05</button>
+<input id="lot-input" type="number" inputmode="decimal" min="0.01" max="0.10" step="0.01" value="0.01" aria-label="Lot" style="flex:1;min-width:96px;min-height:48px;border-radius:12px;border:1px solid #2a3446;background:#0b0e13;color:#fff;font-size:17px;padding:0 12px">
+<button class="btn stop" id="btn-lot" type="button" style="flex:1;min-width:120px;min-height:48px;background:#e8b93e;color:#14100a">SET LOT</button>
+</div><div class="sub" id="lot-status" style="margin-top:8px">Lot aktif memuat…</div></div>
 <div class="sub" id="control-status">Kontrol bot memuat… STOP = tidak entry baru; posisi terbuka tetap dikelola SL/TP.</div>
 
 <div class="q3">
@@ -100,7 +110,12 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <div class="card" id="status"><b>Status sinyal — checklist entry</b>
 <ul class="check" id="checklist"><li class="sub">Memuat status bot…</li></ul></div>
 
-<div class="card" id="riwayat" style="margin-top:12px"><b>Riwayat deal MT5 (closed)</b><div id="trades" class="sub" style="margin-top:8px">Belum ada trade.</div></div>
+<div class="card" id="riwayat" style="margin-top:12px"><b>Riwayat deal MT5 (closed)</b><div id="trades" class="sub" style="margin-top:8px">Belum ada trade.</div>
+<div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+<button class="btn start" id="hist-prev" type="button" style="flex:1;min-height:44px">← 10 sebelumnya</button>
+<span class="sub" id="hist-page">—</span>
+<button class="btn start" id="hist-next" type="button" style="flex:1;min-height:44px">10 berikutnya →</button>
+</div></div>
 
 <p class="warn">DEMO EXNESS MT5, bukan uang nyata dan bukan bukti profit. Semua angka akun, harga bid/ask, posisi, dan riwayat deal di halaman ini dibaca langsung dari akun MT5 Exness — tidak dihitung ulang dari paper. Modal bot mengikuti saldo demo terbaru (Rp5.000.000), target risk 0,5% = Rp25.000/trade; atas perintah Junes batas risk diabaikan untuk demo — entry selalu diizinkan minimal lot 0,01 walau melebihi budget. Mode agresif demo atas perintah Junes: bebas buka posisi, posisi dibuka saat START searah voting semua indikator (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI, Williams %R, ROC, Ichimoku, Donchian, VWAP, SAR, ATR, tren M5), gate longgar vote |score|≥2/16, RSI 45–75/25–55, cooldown setelah SL 3 menit. SL/TP TETAP: SL 2×ATR, TP RR 1,5. Halt katastrofe 10%/hari, maks 50 entry/hari, tanpa martingale/grid. Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
 </main></div>
@@ -108,6 +123,8 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 let lastBid=null,lastAsk=null,stateAt=0,lastState=null,lastEx=null,lastSeq=0,lastMqttAt=0,lastDashAt=0,prevShownBid=null,tickSeq=0,tickAt=0,tickCount=0,tickSession=null,lastTickRecv=0;
+let histDeals=[],histPage=0;const HIST_PER=10;
+function renderHistory(){const total=histDeals.length,pages=Math.max(1,Math.ceil(total/HIST_PER));histPage=Math.min(Math.max(0,histPage),pages-1);const rows=histDeals.slice(histPage*HIST_PER,histPage*HIST_PER+HIST_PER);$('hist-page').textContent=total?('Halaman '+(histPage+1)+'/'+pages+' · '+total+' deal'):'—';$('hist-prev').disabled=histPage<=0;$('hist-next').disabled=histPage>=pages-1;if(!total){$('trades').textContent='Belum ada deal closed di MT5.';return;}$('trades').innerHTML='<table><tr><th>Waktu</th><th>Deal</th><th>Harga</th><th>Volume</th><th>Profit MT5</th></tr>'+rows.map(d=>'<tr><td>'+new Date(d.time*1000).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Jakarta'})+'</td><td>'+esc(d.action)+' #'+esc(d.deal)+'</td><td>'+fmt(d.price,3)+'</td><td>'+fmt(d.volume,2)+'</td><td class="'+(d.profit>=0?'pos':'neg')+'">'+(d.profit>=0?'+':'')+'Rp'+fmt(d.profit,2)+'</td></tr>').join('')+'</table>';}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB';renderStatus()},1000);
 function renderStatus(){
@@ -159,6 +176,7 @@ function renderState(s){try{const sn=s.snapshot||{};
  $('q-bot').innerHTML=sn.paused?'<span class="bad">PAUSE</span>':'<span class="ok">Jalan · agresif demo</span>';
  $('q-halt').textContent=sn.halted?'HALT katastrofe 10% kena':'Halt 10% belum kena · entry '+(sn.entries_today??s.entries_today)+'/50';
  $('q-why').textContent=sn.main_reason||'Menunggu sinyal'; if(typeof sn.enabled==='boolean'){botEnabled=sn.enabled;renderControl();}
+ if(sn.lot_setting!=null&&document.activeElement!==$('lot-input')){$('lot-input').value=Number(sn.lot_setting).toFixed(2);$('lot-status').innerHTML='<span class="ok">● Lot aktif '+Number(sn.lot_setting).toFixed(2)+'</span> · dipakai entry berikutnya';}
  if(sn.trend){const ind=sn.indicators||{};$('indicators').textContent=(ind.score!=null?'Vote '+(ind.score>0?'+':'')+ind.score+'/'+ind.total+' · ':'')+sn.trend.toUpperCase()+' · RSI '+sn.rsi+' · ATR '+sn.atr+(ind.macd_hist!=null?' · MACD '+ind.macd_hist+' · Stoch '+ind.stochastic+' · ADX '+ind.adx:'')+(sn.source?' · '+sn.source:'');}
  if(sn.reasons)$('checklist').innerHTML=sn.reasons.map(r=>'<li><span class="dot '+(r.ok?'y':'n')+'">'+(r.ok?'✓':'!')+'</span><span class="'+(r.ok?'':'bad')+'">'+r.label+'</span></li>').join('');
  renderStatus();
@@ -195,9 +213,7 @@ function renderExness(x){try{
   $('position').textContent='Tidak ada posisi terbuka di MT5';
   ['pos-entry','pos-now','pos-sl','pos-tp','pos-lot','pos-float','pos-dist','pos-opened'].forEach(id=>$(id).textContent='—');
  }
- if(x.deals&&x.deals.length)$('trades').innerHTML='<table><tr><th>Waktu</th><th>Deal</th><th>Harga</th><th>Volume</th><th>Profit MT5</th></tr>'+
-  x.deals.slice().reverse().map(d=>'<tr><td>'+new Date(d.time*1000).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Jakarta'})+'</td><td>'+d.action+' #'+d.deal+'</td><td>'+fmt(d.price,3)+'</td><td>'+fmt(d.volume,2)+'</td><td class="'+(d.profit>=0?'pos':'neg')+'">'+(d.profit>=0?'+':'')+'Rp'+fmt(d.profit,2)+'</td></tr>').join('')+'</table>';
- else $('trades').textContent='Belum ada deal closed di MT5.';
+ histDeals=(x.deals||[]).slice().reverse();renderHistory();
  $('ex-event').textContent=(x.events&&x.events.length)?x.events.join(' · '):'';
  renderStatus();
 }catch(e){$('ex-status').innerHTML='<span class="bad">Status Exness belum tersedia</span>'}}
@@ -214,14 +230,15 @@ const MQTT_BROKERS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:80
 const MQTT_TOPIC='goldscalper/vexor/control/9f3ka7x2q8';
 function mqttPacket(type,payload){let rl=[];let n=payload.length;do{let d=n%128;n=Math.floor(n/128);if(n>0)d|=0x80;rl.push(d)}while(n>0);return new Uint8Array([type,...rl,...payload])}
 function mqttStr(str){const b=new TextEncoder().encode(str);return [b.length>>8,b.length&255,...b]}
-function mqttPublish(url,value){return new Promise((resolve,reject)=>{
+function mqttPublish(url,value){return mqttPublishTopic(url,MQTT_TOPIC,value)}
+function mqttPublishTopic(url,topic,value){return new Promise((resolve,reject)=>{
  const ws=new WebSocket(url,'mqtt');ws.binaryType='arraybuffer';
  const to=setTimeout(()=>{try{ws.close()}catch(e){}reject(new Error('timeout'))},8000);
  ws.onopen=()=>{const cid='gs-'+Math.random().toString(36).slice(2,12);
   ws.send(mqttPacket(0x10,[...mqttStr('MQTT'),4,2,0,30,...mqttStr(cid)]))};
  ws.onmessage=ev=>{const d=new Uint8Array(ev.data);
   if(d[0]>>4===2){ // CONNACK -> PUBLISH retained QoS0
-   ws.send(mqttPacket(0x31,[...mqttStr(MQTT_TOPIC),...new TextEncoder().encode(value)]));
+   ws.send(mqttPacket(0x31,[...mqttStr(topic),...new TextEncoder().encode(value)]));
    setTimeout(()=>{clearTimeout(to);try{ws.send(mqttPacket(0xE0,[]));ws.close()}catch(e){}resolve(url)},400);}};
  ws.onerror=()=>{clearTimeout(to);reject(new Error('ws error'))};
 })}
@@ -234,6 +251,21 @@ async function setBot(enabled){
  if(ok){botEnabled=enabled;renderControl('Perintah '+(enabled?'START':'STOP')+' terkirim langsung ('+ok+'/3 broker). Bot menerapkan maks ±1 menit. Tanpa token.');}
  else renderControl('Gagal kirim langsung. Kirim "'+(enabled?'START BOT':'STOP BOT')+'" ke chat asisten.');
 }
+const LOT_TOPIC='goldscalper/vexor/lot/9f3ka7x2q8';
+async function setLot(lot){
+ lot=Math.round(Number(lot)*100)/100;
+ if(!(lot>=0.01&&lot<=0.10)){$('lot-status').innerHTML='<span class="bad">Lot harus 0,01–0,10</span>';return;}
+ $('lot-input').value=lot.toFixed(2);
+ $('lot-status').textContent='Mengirim lot '+lot.toFixed(2)+'…';
+ const value=lot.toFixed(2)+':'+Math.floor(Date.now()/1000);
+ const res=await Promise.allSettled(MQTT_BROKERS.map(u=>mqttPublishTopic(u,LOT_TOPIC,value)));
+ const ok=res.filter(r=>r.status==='fulfilled').length;
+ $('lot-status').innerHTML=ok?'<span class="ok">● Lot '+lot.toFixed(2)+' terkirim</span> ('+ok+'/3 broker), dipakai entry berikutnya maks ±1 menit.':'<span class="bad">Gagal kirim lot, coba lagi.</span>';
+}
+document.querySelectorAll('.lot-preset').forEach(b=>b.onclick=()=>setLot(b.dataset.lot));
+$('btn-lot').onclick=()=>setLot($('lot-input').value);
+$('hist-prev').onclick=()=>{histPage--;renderHistory()};
+$('hist-next').onclick=()=>{histPage++;renderHistory()};
 $('btn-start').onclick=()=>setBot(true);
 $('btn-stop').onclick=()=>setBot(false);
 // Direct stream from the bot: retained MQTT dashboard payload, pushed

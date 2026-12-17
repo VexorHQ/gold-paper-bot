@@ -12,6 +12,7 @@ from urllib.parse import urlparse, unquote
 TOPIC = "goldscalper/vexor/control/9f3ka7x2q8"
 DASH_TOPIC = "goldscalper/vexor/dashboard/9f3ka7x2q8"
 TICK_TOPIC = "goldscalper/vexor/tick/9f3ka7x2q8"
+LOT_TOPIC = "goldscalper/vexor/lot/9f3ka7x2q8"
 # EMQX first: it is the broker that reliably answers from the VM.
 # Reading every broker serially was the main realtime lag (~20s/run).
 BROKERS = [("broker.emqx.io", 8084, "/mqtt"),
@@ -198,6 +199,24 @@ if __name__ == "__main__":
     if cmd == "publish":
         print("published via", publish(sys.argv[2]))
     elif cmd == "sync":
+        # Lot setting in parallel with control (dashboard SET LOT).
+        from concurrent.futures import ThreadPoolExecutor as _TPE
+        def _lot_sync():
+            try:
+                v, _h = read(LOT_TOPIC)
+                parts = (v or "").split(":")
+                lot = round(float(parts[0]), 2)
+                ts = int(parts[1]) if len(parts) > 1 else 0
+                if 0.01 <= lot <= 0.10:
+                    lp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lot.json")
+                    cur = {}
+                    try: cur = json.load(open(lp))
+                    except Exception: pass
+                    if ts >= int(cur.get("ts") or 0) and cur.get("lot") != lot:
+                        json.dump({"lot": lot, "ts": ts}, open(lp, "w"))
+            except Exception:
+                pass
+        _lot_thread = _TPE(max_workers=1).submit(_lot_sync)
         # Apply retained control to control.json; print result JSON.
         here = os.path.dirname(os.path.abspath(__file__))
         cpath = os.path.join(here, "control.json")
@@ -217,6 +236,8 @@ if __name__ == "__main__":
             if retained_ts and int(cur.get("ts") or 0) > retained_ts:
                 print(json.dumps({"ok": True, "value": val, "broker": host,
                                   "note": "stale retained ignored, newer control kept"}))
+                try: _lot_thread.result(timeout=8)
+                except Exception: pass
                 sys.exit(0)
             if cur.get("enabled") is not enabled:
                 json.dump({"enabled": enabled, "updated_by": "dashboard-mqtt",
@@ -225,5 +246,7 @@ if __name__ == "__main__":
             print(json.dumps({"ok": True, "value": val, "broker": host}))
         else:
             print(json.dumps({"ok": True, "value": val, "broker": host, "note": "no retained control"}))
+        try: _lot_thread.result(timeout=8)
+        except Exception: pass
     else:
         print(read())

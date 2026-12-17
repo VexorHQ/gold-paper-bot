@@ -164,6 +164,13 @@ def indicator_vote(cs, m5):
               "ema20": round(e20, 2), "vwap": round(vwap, 2)}
     return direction, score, detail
 
+def lot_setting():
+    try:
+        lot = round(float(json.load(open(os.path.join(HERE, "lot.json")))["lot"]), 2)
+        return lot if 0.01 <= lot <= 0.10 else 0.01
+    except Exception:
+        return 0.01
+
 def bot_enabled():
     if os.path.exists(PAUSE):
         return False
@@ -280,8 +287,7 @@ def process(st, cs, price, now_ts, m5=()):
             # oz; equity IDR. Junes 17 Dec 2026 "Abaikan risk": floor at
             # 1 oz = demo min lot 0.01, even if above the 0.5% budget,
             # so paper PnL matches the demo position actually opened.
-            _lots = max(0.01, int(((st["equity"] * RISK_PCT) / (dist * 100.0 * FX)) / 0.01) * 0.01)
-            units = round(_lots, 2) * 100.0  # oz, exactly the demo lot
+            units = lot_setting() * 100.0  # oz, exactly the web lot setting
             st["position"] = {"side": sig, "entry": entry,
                               "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
                               "risk_dist": dist, "units": units, "be": False,
@@ -307,8 +313,7 @@ def process(st, cs, price, now_ts, m5=()):
         d = 1 if ind_dir == "long" else -1
         entry = price + d * SPREAD / 2
         dist = 2.0 * a[-1]
-        _lots = max(0.01, int(((st["equity"] * RISK_PCT) / (dist * 100.0 * FX)) / 0.01) * 0.01)
-        units = round(_lots, 2) * 100.0
+        units = lot_setting() * 100.0
         st["position"] = {"side": ind_dir, "entry": entry,
                           "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
                           "risk_dist": dist, "units": units, "be": False,
@@ -356,7 +361,7 @@ def process(st, cs, price, now_ts, m5=()):
         "halted": (st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"] <= -HALT_PCT,
         "spread": SPREAD, "atr_needed": 0, "mode": "aggressive-demo", "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
-        "risk_budget_idr": round(st["equity"]*RISK_PCT),
+        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(),
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     reasons=[
