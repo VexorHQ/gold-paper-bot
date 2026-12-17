@@ -63,7 +63,17 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <div class="grid">
 <div class="card"><div class="k">Equity bot (basis demo Exness IDR)</div><div class="v" id="equity">—</div></div>
 <div class="card"><div class="k">P&amp;L hari ini</div><div class="v" id="daypnl">—</div></div>
-<div class="card"><div class="k">Posisi aktif</div><div class="v" id="position" style="font-size:15px">—</div></div>
+<div class="card"><div class="k">Posisi aktif — data terbuka</div><div class="v" id="position" style="font-size:17px">—</div>
+<div class="grid" style="margin:10px 0 0;grid-template-columns:1fr 1fr">
+<div><div class="k">Entry</div><div class="v" id="pos-entry" style="font-size:16px">—</div></div>
+<div><div class="k">Harga sekarang (live)</div><div class="v" id="pos-now" style="font-size:16px">—</div></div>
+<div><div class="k">Stop Loss</div><div class="v neg" id="pos-sl" style="font-size:16px">—</div></div>
+<div><div class="k">Take Profit</div><div class="v pos" id="pos-tp" style="font-size:16px">—</div></div>
+<div><div class="k">Lot / simbol</div><div class="v" id="pos-lot" style="font-size:16px">—</div></div>
+<div><div class="k">Floating P/L (live)</div><div class="v" id="pos-float" style="font-size:16px">—</div></div>
+<div><div class="k">Jarak ke SL / TP</div><div class="v" id="pos-dist" style="font-size:16px">—</div></div>
+<div><div class="k">Dibuka / durasi</div><div class="v" id="pos-opened" style="font-size:16px">—</div></div>
+</div></div>
 <div class="card"><div class="k">Voting semua indikator · tren · RSI · ATR</div><div class="v" id="indicators" style="font-size:16px">—</div></div>
 </div>
 
@@ -109,7 +119,15 @@ function liveEquity(p){
  let floating=sn.floating||0;
  if(s.position){const d=s.position.side==='long'?1:-1,fx=s.fx_usdidr||sn.fx_usdidr||16700,sp=sn.spread??0.30;
   floating=((p-s.position.entry)*d-sp)*(s.position.units||1)*fx;
-  $('position').textContent=s.position.side.toUpperCase()+' @ '+fmt(s.position.entry)+' · SL '+fmt(s.position.sl)+' · TP '+fmt(s.position.tp)+' · lot min 0,01 · floating '+(floating>=0?'+':'')+'Rp'+fmt(floating,0)+' (live)';}
+  $('position').innerHTML='<span class="'+(s.position.side==='long'?'pos':'neg')+'">'+s.position.side.toUpperCase()+'</span> XAUUSDm';
+  $('pos-entry').textContent=fmt(s.position.entry);$('pos-now').textContent=fmt(p);
+  $('pos-sl').textContent=fmt(s.position.sl);$('pos-tp').textContent=fmt(s.position.tp);
+  $('pos-lot').textContent='0,01 lot';
+  $('pos-float').textContent=(floating>=0?'+':'')+'Rp'+fmt(floating,0);
+  $('pos-float').className='v '+(floating>=0?'pos':'neg');
+  $('pos-dist').textContent=fmt(Math.abs(p-s.position.sl))+' / '+fmt(Math.abs(s.position.tp-p));
+  const opened=s.position.opened?new Date(s.position.opened*1000):null;
+  $('pos-opened').textContent=opened?(opened.toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit'})+' WIB · '+Math.max(0,Math.floor((Date.now()-opened)/60000))+' mnt'):'—';}
  const eq=s.equity+floating;
  $('equity').textContent='Rp'+fmt(eq,0);$('equity').className='v '+(eq>=(s.start_equity||0)?'pos':'neg');
  const dp=(eq-s.day_start_equity)/s.day_start_equity*100;
@@ -135,7 +153,9 @@ function renderState(s){try{const sn=s.snapshot||{};lastState=s;
  $('q-pos').textContent=s.position?s.position.side.toUpperCase()+' @ '+fmt(s.position.entry):'Tidak ada posisi';
  $('q-halt').textContent=sn.halted?'HALT katastrofe 10% kena':'Halt 10% belum kena · entry '+(sn.entries_today??s.entries_today)+'/50';
  $('q-why').textContent=s.position?'Posisi terbuka, menunggu SL/TP':(sn.main_reason||'Menunggu sinyal');
- $('position').textContent=s.position?s.position.side.toUpperCase()+' @ '+fmt(s.position.entry)+' · SL '+fmt(s.position.sl)+' · TP '+fmt(s.position.tp)+' · lot min 0,01 (risk diabaikan)':'Tidak ada — dibuka saat START/run berikut';
+ if(s.position&&sn.price)liveEquity(sn.price);
+ else if(!s.position){$('position').textContent='Tidak ada posisi terbuka';
+  ['pos-entry','pos-now','pos-sl','pos-tp','pos-lot','pos-float','pos-dist','pos-opened'].forEach(id=>$(id).textContent='—');}
  if(sn.trend){const ind=sn.indicators||{};$('indicators').textContent=(ind.score!=null?'Vote '+(ind.score>0?'+':'')+ind.score+'/'+ind.total+' · ':'')+sn.trend.toUpperCase()+' · RSI '+sn.rsi+' · ATR '+sn.atr+(ind.macd_hist!=null?' · MACD '+ind.macd_hist+' · Stoch '+ind.stochastic+' · ADX '+ind.adx:'')+(sn.source?' · '+sn.source:'');}
  if(!liveOk&&sn.price)$('price').textContent='$'+fmt(sn.price);
  if(sn.reasons)$('checklist').innerHTML=sn.reasons.map(r=>'<li><span class="dot '+(r.ok?'y':'n')+'">'+(r.ok?'✓':'!')+'</span><span class="'+(r.ok?'':'bad')+'">'+r.label+'</span></li>').join('');
