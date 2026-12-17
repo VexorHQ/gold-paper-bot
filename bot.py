@@ -390,13 +390,26 @@ def process(st, cs, price, now_ts, m5=()):
       ("halt","Belum kena halt katastrofe 10%",not sn["halted"]),
       ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} (gate |score|>={VOTE_MIN})",abs(ind.get('score',0))>=VOTE_MIN),
       ("sltp","SL 2×ATR + TP RR 1,5 + time-exit 60m, anti-chase 0,8×ATR, sesi 14-03 WIB",True),
-      ("posisi","Posisi terbuka" if st["position"] else "Flat — buka posisi saat START/run berikut",True),
+      # Actual entry blockers must be visible (17 Dec 2026: vote +16
+      # but price 2.2xATR above EMA20, dashboard wrongly said
+      # "posisi dibuka run berikut" while anti-chase blocked entry).
+      ("antichase",f"Anti-chase: harga {abs(price-e20[-1]):.2f} dari EMA20 (batas {EXT_MAX_ATR*a[-1]:.2f})"
+                   + (" — terlalu jauh, menunggu harga mendekat" if extended else " — aman"),
+       not extended),
+      ("rsi",f"RSI {r[-1]:.1f} untuk {ind_dir}" + ("" if rsi_ok else " — di luar zona entry"),rsi_ok),
+      ("sesi","Sesi trading 14.00–03.00 WIB" + ("" if in_session_ts(now_ts) else " — di luar sesi"),
+       in_session_ts(now_ts)),
+      ("cooldown","Cooldown setelah SL selesai" if now_ts>=st.get("cooldown_until",0)
+                  else f"Cooldown SL sampai {datetime.fromtimestamp(st['cooldown_until'],timezone.utc).strftime('%H:%M')} UTC",
+       now_ts>=st.get("cooldown_until",0)),
+      ("margin","Margin cukup untuk lot "+f"{lot_setting():.2f}",margin_ok(price)),
+      ("posisi","Posisi terbuka" if st["position"] else "Flat — menunggu semua gate lolos",True),
       ("kuota",f"Kuota entry hari ini ({st['entries_today']}/{MAX_ENTRIES})",st["entries_today"]<MAX_ENTRIES),
     ]
     sn["reasons"]=[{"k":k,"label":l,"ok":bool(o)} for k,l,o in reasons]
     sn["main_reason"]=("Posisi terbuka, menunggu SL/TP" if st["position"]
                        else next((l for k,l,o in reasons if not o),
-                                 "Flat + START — posisi dibuka run berikut"))
+                                 "Flat + START — semua gate lolos, posisi dibuka run berikut"))
     st.pop("_indicators", None)
     if len(st.get("trades", [])) > 500:
         st["trades"] = st["trades"][-500:]
