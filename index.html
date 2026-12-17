@@ -59,7 +59,8 @@ h1{font-size:20px;margin:0;letter-spacing:-.03em;white-space:nowrap}
 .bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#d9a521,var(--grn));transition:width .7s var(--ease)}
 .bar.red i{background:linear-gradient(90deg,var(--red),var(--amber))}
 .sltp{position:relative;height:10px;border-radius:99px;background:linear-gradient(90deg,rgba(255,93,93,.55),rgba(255,255,255,.12) 50%,rgba(47,214,127,.55));margin:16px 0 7px}
-.sltp i{position:absolute;top:50%;width:19px;height:19px;border-radius:50%;background:#fff;border:3px solid #0b0e13;transform:translate(-50%,-50%);transition:left .4s var(--ease);box-shadow:0 3px 12px rgba(0,0,0,.55)}
+.sltp i{position:absolute;top:50%;width:19px;height:19px;border-radius:50%;background:#fff;border:3px solid #0b0e13;transform:translate(-50%,-50%);transition:left .4s var(--ease);box-shadow:0 3px 12px rgba(0,0,0,.55);z-index:2}
+.sltp b{position:absolute;top:-4px;width:3px;height:18px;border-radius:2px;background:#fff;opacity:.85;transform:translateX(-50%);z-index:1}
 .votes{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
 .vote{font-size:11px;font-weight:750;padding:7px 11px;border-radius:99px;border:1px solid;animation:chipin .45s var(--ease) both}
 .vote:nth-child(2n){animation-delay:.04s}.vote:nth-child(3n){animation-delay:.08s}.vote:nth-child(4n){animation-delay:.12s}
@@ -289,7 +290,7 @@ tbody tr{transition:background .2s}
 <div><div class="k">Lot / simbol</div><div class="v" id="pos-lot" style="font-size:16px">—</div></div>
 <div><div class="k">Profit posisi MT5</div><div class="v" id="pos-float" style="font-size:16px">—</div></div>
 <div><div class="k">Jarak ke SL / TP</div><div class="v" id="pos-dist" style="font-size:16px">—</div></div>
-<div style="grid-column:1/-1"><div class="k">Posisi harga di antara SL ↔ TP</div><div class="sltp"><i id="pos-progress" style="left:50%"></i></div><div class="meterlbl"><span>SL</span><span id="pos-progress-lbl">—</span><span>TP</span></div></div>
+<div style="grid-column:1/-1"><div class="k">Posisi harga di antara SL ↔ TP</div><div class="sltp"><b id="pos-entry-mark" style="left:40%;display:none" title="Harga entry"></b><i id="pos-progress" style="left:50%"></i></div><div class="meterlbl"><span>SL</span><span id="pos-progress-lbl">—</span><span>TP</span></div></div>
 <div><div class="k">Dibuka / durasi</div><div class="v" id="pos-opened" style="font-size:16px">—</div></div>
 </div></div>
 </div>
@@ -417,12 +418,26 @@ function renderVotes(ind){
  if(ind.votes)$('votes').innerHTML=Object.entries(ind.votes).map(([k,v])=>'<span class="vote '+(v>0?'y':v<0?'n':'z')+'">'+esc(k)+' '+(v>0?'▲':v<0?'▼':'—')+'</span>').join('');
 }
 function renderPosProgress(cur,pos){
- if(!pos||!pos.sl||!pos.tp||cur==null||pos.sl===pos.tp)return;
- const lo=Math.min(pos.sl,pos.tp),hi=Math.max(pos.sl,pos.tp);
- const pct=Math.max(0,Math.min(100,(cur-lo)/(hi-lo)*100));
+ // Bar is always SL (left, 0%) -> TP (right, 100%), for BUY and SELL alike.
+ // Mapping price through (cur-sl)/(tp-sl) keeps that true when sl>tp (SELL):
+ // price rising toward SL moves the ball LEFT, price falling toward TP moves it RIGHT.
+ // (Old code mapped min->max, so a losing SELL ball slid right toward the TP label.)
+ if(!pos||!pos.sl||!pos.tp||cur==null||pos.sl===pos.tp){
+  $('pos-progress').style.left='50%';$('pos-entry-mark').style.display='none';
+  $('pos-progress-lbl').textContent='—';return;
+ }
+ const pct=Math.max(0,Math.min(100,(cur-pos.sl)/(pos.tp-pos.sl)*100));
  $('pos-progress').style.left=pct+'%';
- const toTP=pos.type==='BUY'?pct:100-pct;
- $('pos-progress-lbl').textContent=Math.round(toTP)+'% menuju TP';
+ if(pos.price_open!=null){
+  const entryPct=Math.max(0,Math.min(100,(pos.price_open-pos.sl)/(pos.tp-pos.sl)*100));
+  const mark=$('pos-entry-mark');mark.style.left=entryPct+'%';mark.style.display='block';
+  // Ball left of the white entry tick = floating minus; right of it = plus.
+  const minus=pct<entryPct-0.05,plus=pct>entryPct+0.05;
+  $('pos-progress-lbl').textContent=Math.round(pct)+'% menuju TP · '+(minus?'minus (kiri entry)':plus?'plus (kanan entry)':'di entry');
+ }else{
+  $('pos-entry-mark').style.display='none';
+  $('pos-progress-lbl').textContent=Math.round(pct)+'% menuju TP';
+ }
 }
 function renderStatus(){
  const age=lastEx&&lastEx.last_sync?Math.max(0,Math.round((Date.now()-Date.parse(lastEx.last_sync))/1000)):null;
