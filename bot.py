@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """GoldScalper paper bot — XAUUSD scalping strategy, paper only.
-Data: Coinbase PAXG-USD 1m (tokenized gold proxy, not broker XAUUSD feed).
+Data: XAUUSD spot via biquote MT5 feed (same instrument as the
+TradingView OANDA:XAUUSD chart; small broker-to-broker differences remain).
 Mirrors GoldScalper.mq5 v1.01: M5 EMA50/200 trend, M1 RSI pullback
 cross 50 + close vs EMA20, SL 1.5xATR, TP RR1.5, breakeven 1R, time-exit
 45m, risk 0.5% equity/trade, spread assumption 0.30, session 07-20 UTC,
@@ -22,20 +23,21 @@ def fetch(url):
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read())
 
-def candles_1m(n=1500):
-    out, end = [], int(time.time())
-    while len(out) < n:
-        start = end - 300 * 60
-        fmt = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        rows = fetch(f"https://api.exchange.coinbase.com/products/PAXG-USD/candles"
-                     f"?granularity=60&start={fmt(start)}&end={fmt(end)}")
-        if not rows: break
-        out += rows
-        end = start
-    seen = {}
-    for t, lo, hi, op, cl, vol in out:
-        seen[t] = (t, op, hi, lo, cl)
-    return [seen[t] for t in sorted(seen)][-n:]
+def _bars(interval, limit):
+    d = fetch(f"https://biquote.io/api/XAUUSD/ohlc?interval={interval}&limit={limit}")
+    out = []
+    for b in d.get("bars", []):
+        t = int(datetime.strptime(b["openTime"], "%Y-%m-%dT%H:%M:%SZ")
+                .replace(tzinfo=timezone.utc).timestamp())
+        out.append((t, float(b["open"]), float(b["high"]),
+                    float(b["low"]), float(b["close"])))
+    return sorted(out)
+
+def candles_1m(n=300):
+    return _bars("1m", n)[-n:]
+
+def candles_5m(n=288):
+    return _bars("5m", n)[-n:]
 
 def ema(vals, period):
     k = 2 / (period + 1); e = vals[0]; res = [e]
@@ -76,19 +78,18 @@ def load_state():
             "started": datetime.now(timezone.utc).isoformat()}
 
 
-def trend_at(cs, i):
-    """M5 EMA50/200 trend as of minute bar i (forming M5 bucket close =
-    that minute's close), matching what a 1-minute check would have seen."""
-    m5 = {}
-    for t, op, hi, lo, cl in cs[:i + 1]:
-        m5[t - t % 300] = cl
-    m5c = [m5[t] for t in sorted(m5)]
-    if len(m5c) < 4:
+def trend_at(m5, t, cl):
+    """M5 EMA50/200 trend as of minute bar time t (forming M5 bucket
+    close = that minute's close)."""
+    closes = [c[4] for c in m5 if c[0] <= t - t % 300]
+    if closes:
+        closes[-1] = cl
+    if len(closes) < 4:
         return "flat"
-    e50, e200 = ema(m5c, 50), ema(m5c, 200)
-    if e50[-1] > e200[-1] and m5c[-1] > e50[-1] and e50[-1] > e50[-4]:
+    e50, e200 = ema(closes, 50), ema(closes, 200)
+    if e50[-1] > e200[-1] and closes[-1] > e50[-1] and e50[-1] > e50[-4]:
         return "up"
-    if e50[-1] < e200[-1] and m5c[-1] < e50[-1] and e50[-1] < e50[-4]:
+    if e50[-1] < e200[-1] and closes[-1] < e50[-1] and e50[-1] < e50[-4]:
         return "down"
     return "flat"
 
@@ -104,7 +105,7 @@ def close_position(st, events, exit_px, reason, when_ts):
     events.append(f"closed {pos['side']} {reason} pnl {pnl:+.2f}")
     st["position"] = None
 
-def process(st, cs, price, now_ts):
+def process(st, cs, price, now_ts, m5=()):
     """Replay every completed 1m bar newer than st['last_bar'].
     Entries only on bars ending within 12 minutes of now (no stale
     backfill trades after downtime); position management replays all
@@ -139,7 +140,7 @@ def process(st, cs, price, now_ts):
             continue
         dt = datetime.fromtimestamp(t, timezone.utc)
         in_session = 7 <= dt.hour < 20 and not (dt.weekday() == 4 and dt.hour >= 18)
-        trend = trend_at(cs, i)
+        trend = trend_at(m5, t, cl)
         pull_long = any(r[j] <= 40 for j in range(i - 3, i))
         pull_short = any(r[j] >= 60 for j in range(i - 3, i))
         cross_up = r[i - 1] < 50 <= r[i] < 70
@@ -193,7 +194,7 @@ def process(st, cs, price, now_ts):
     now = datetime.fromtimestamp(now_ts, timezone.utc)
     st["snapshot"] = {
         "time": now.isoformat(), "price": price,
-        "trend": trend_at(cs, len(cs) - 1) if cs else "flat",
+        "trend": trend_at(m5, cs[-1][0], cs[-1][4]) if cs else "flat",
         "rsi": round(r[-1], 1) if r else 50.0,
         "atr": round(a[-1], 2) if a else 0.0,
         "ema20": round(e20[-1], 2) if e20 else price,
@@ -232,11 +233,14 @@ def main():
     if st["day"] != today:
         st["day"] = today; st["day_start_equity"] = st["equity"]
         st["entries_today"] = 0
-    tick = fetch("https://api.exchange.coinbase.com/products/PAXG-USD/ticker")
-    price = float(tick["price"])
-    cs = candles_1m()
-    cs = [c for c in cs if c[0] + 60 <= time.time()]
-    events, floating = process(st, cs, price, time.time())
+    tick = fetch("https://biquote.io/api/XAUUSD")
+    price = float(tick["mid"])
+    global SPREAD
+    if tick.get("spread"):
+        SPREAD = round(float(tick["spread"]), 2)
+    cs = [c for c in candles_1m() if c[0] + 60 <= time.time()]
+    m5 = candles_5m()
+    events, floating = process(st, cs, price, time.time(), m5)
     tmp=STATE+".tmp"
     with open(tmp,"w") as f: json.dump(st,f)
     os.replace(tmp,STATE)

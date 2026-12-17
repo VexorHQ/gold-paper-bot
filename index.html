@@ -35,7 +35,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <a class="on" href="#"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 4"/></svg>Dashboard</a>
 <a href="#status"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Status bot</a>
 <a href="#riwayat"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Riwayat</a>
-</nav><p class="sub" style="margin-top:20px">PAPER · proxy PAXG<br>Tanpa uang nyata</p></aside>
+</nav><p class="sub" style="margin-top:20px">PAPER · XAUUSD spot<br>Tanpa uang nyata</p></aside>
 <main>
 <div class="top"><h1>Gold Scalper <span class="badge">PAPER</span></h1><div class="sub" id="clock">— WIB</div></div>
 <div class="sub">Bot scalping XAUUSD · chart TradingView live · strategi EA MT5 · sesi 14.00–03.00 WIB</div>
@@ -47,11 +47,11 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 </div>
 
 <div class="price" id="price">—</div>
-<div class="sub" id="updated">Harga bot (proxy PAXG) menghubungkan…</div>
+<div class="sub" id="updated">Harga XAUUSD spot menghubungkan…</div>
 
 <div class="tv"><iframe title="Chart XAUUSD TradingView" allowfullscreen
  src="https://www.tradingview.com/widgetembed/?symbol=OANDA%3AXAUUSD&amp;interval=1&amp;hidesidetoolbar=1&amp;symboledit=0&amp;saveimage=0&amp;toolbarbg=131922&amp;studies%5B%5D=RSI%40tv-basicstudies&amp;theme=dark&amp;style=1&amp;timezone=Asia%2FJakarta&amp;locale=id"></iframe></div>
-<div class="sub" style="margin-top:6px">Chart: TradingView · OANDA:XAUUSD · 1 menit · live tanpa refresh. Harga bot di atas proxy PAXG, bisa beda tipis.</div>
+<div class="sub" style="margin-top:6px">Chart: TradingView · OANDA:XAUUSD · 1 menit · live tanpa refresh. Harga di atas XAUUSD spot feed MT5 — instrumen sama, selisih antar-broker kecil.</div>
 
 <div class="grid">
 <div class="card"><div class="k">Equity paper (modal $1.000)</div><div class="v" id="equity">—</div></div>
@@ -65,7 +65,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 
 <div class="card" id="riwayat" style="margin-top:12px"><b>Riwayat trade</b><div id="trades" class="sub" style="margin-top:8px">Belum ada trade.</div></div>
 
-<p class="warn">PAPER trading, bukan bukti profit. Sinyal bot dari proxy PAXG-USD Coinbase, spread asumsi 0,30, risk 0,5% equity/trade, halt rugi 2%/hari, tanpa martingale/grid. Sinyal memang jarang (±29 trade/6 minggu backtest proxy). Jangan uang nyata sebelum backtest real-tick + demo Exness.</p>
+<p class="warn">PAPER trading, bukan bukti profit. Sinyal bot dari XAUUSD spot feed MT5 (biquote), spread aktual feed, risk 0,5% equity/trade, halt rugi 2%/hari, tanpa martingale/grid. Sinyal memang jarang (±29 trade/6 minggu backtest proxy lama). Jangan uang nyata sebelum backtest real-tick + demo Exness.</p>
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -74,7 +74,7 @@ let liveOk=false,lastTick=null,tickCount=0,lastTickAt=0,activeSource=null,lastBi
 setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB';renderStatus()},1000);
 function renderStatus(){
  const ago=lastTickAt?Math.round((Date.now()-lastTickAt)/1000):null;
- $('updated').innerHTML='<span class="ok">●</span> Harga bot (proxy PAXG) · websocket '+(activeSource||'menghubungkan…')+
+ $('updated').innerHTML='<span class="ok">●</span> Harga XAUUSD spot · '+(activeSource||'menghubungkan…')+
  (lastBid?' · bid '+fmt(lastBid)+' · ask '+fmt(lastAsk):'')+(ago!=null?' · tick terakhir '+ago+' dtk lalu (#'+tickCount+')':'');
  if(stateAt){const m=Math.floor((Date.now()-stateAt)/60000);
   $('q-age').textContent='State bot umur '+m+' menit'+(m>10?' — BASI, cek bot':'');
@@ -89,17 +89,11 @@ function applyTick(source,p,bid,ask){
  el.style.color=lastTick==null?'':p>lastTick?'#3fb950':p<lastTick?'#f85149':'';
  el.style.transition='color .3s';lastTick=p;renderStatus();
 }
-function connectWS(url,sub,onmsg,ping){let delay=2000;const open=()=>{let ws;try{ws=new WebSocket(url)}catch(e){setTimeout(open,delay);return}
- let pt=null;ws.onopen=()=>{delay=2000;try{ws.send(sub)}catch(e){}if(ping)pt=setInterval(()=>{try{ws.send(ping)}catch(e){}},25000)};
- ws.onmessage=e=>{try{onmsg(JSON.parse(e.data))}catch(err){}};
- ws.onclose=()=>{clearInterval(pt);setTimeout(open,delay);delay=Math.min(delay*2,30000)};
- ws.onerror=()=>{try{ws.close()}catch(e){}}};open();}
-connectWS('wss://ws.okx.com:8443/ws/v5/public',JSON.stringify({op:'subscribe',args:[{channel:'tickers',instId:'PAXG-USDT'}]}),
- m=>{if(m.data&&m.data[0])applyTick('OKX',parseFloat(m.data[0].last),parseFloat(m.data[0].bidPx),parseFloat(m.data[0].askPx))},'ping');
-connectWS('wss://ws.kraken.com/v2',JSON.stringify({method:'subscribe',params:{channel:'ticker',symbol:['PAXG/USD']}}),
- m=>{if(m.channel==='ticker'&&m.data&&m.data[0])applyTick('Kraken',parseFloat(m.data[0].last),parseFloat(m.data[0].bid),parseFloat(m.data[0].ask))},JSON.stringify({method:'ping'}));
-connectWS('wss://ws-feed.exchange.coinbase.com',JSON.stringify({type:'subscribe',product_ids:['PAXG-USD'],channels:['ticker','heartbeat']}),
- m=>{if(m.type==='ticker')applyTick('Coinbase',parseFloat(m.price),parseFloat(m.best_bid),parseFloat(m.best_ask))},null);
+async function pollPrice(){try{
+ const t=await(await fetch('https://biquote.io/api/XAUUSD')).json();
+ if(t&&t.mid)applyTick('feed MT5',t.mid,t.bid,t.ask);
+}catch(e){}}
+pollPrice();setInterval(pollPrice,2000);
 async function state(){try{
  const s=await(await fetch('state.json?t='+Date.now())).json(),sn=s.snapshot||{};
  stateAt=sn.time?Date.parse(sn.time):0;
