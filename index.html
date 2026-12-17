@@ -77,6 +77,11 @@ async function state(){
     s.position.side.toUpperCase()+' @ '+fmt(s.position.entry)+' · SL '+fmt(s.position.sl)+' · TP '+fmt(s.position.tp)
     :'Tidak ada — menunggu sinyal';
   $('position').style.fontSize=s.position?'15px':'16px';
+  if(s.snapshot&&$('price').textContent==='—'){
+   $('price').textContent='$'+fmt(s.snapshot.price);
+   candles=s.snapshot.candles;draw();
+   $('updated').textContent='Snapshot bot · '+new Date(s.snapshot.time).toLocaleTimeString('id-ID')+' WIB';
+  }
   if(s.snapshot)$('indicators').textContent=
     s.snapshot.trend.toUpperCase()+' · RSI '+s.snapshot.rsi+' · ATR '+s.snapshot.atr+
     (s.snapshot.in_session?' · sesi aktif':' · di luar sesi');
