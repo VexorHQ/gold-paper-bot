@@ -141,12 +141,12 @@ async function exness(){try{
   $('ex-sync').textContent=new Date(x.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit'})+' WIB · umur '+age+' mnt';}
  $('ex-event').textContent=(x.events&&x.events.length)?x.events.join(' · '):'';
 }catch(e){$('ex-status').innerHTML='<span class="bad">Status Exness belum tersedia</span>'}}
-const REPO='VexorHQ/gold-paper-bot';
 let botEnabled=true;
+localStorage.removeItem('gs_github_token');
 function renderControl(msg){
  $('btn-start').disabled=botEnabled;
  $('btn-stop').disabled=!botEnabled;
- $('control-status').innerHTML=(botEnabled?'<span class="ok">● BOT START</span>':'<span class="neg">● BOT STOP</span>')+' · '+(msg||'STOP = tidak entry baru; posisi terbuka tetap dikelola SL/TP.');
+ $('control-status').innerHTML=(botEnabled?'<span class="ok">● BOT START</span>':'<span class="neg">● BOT STOP</span>')+' · '+(msg||'Tanpa token: tap tombol, perintah tersalin, tempel & kirim ke chat asisten. STOP = tidak entry baru; posisi terbuka tetap dikelola SL/TP.');
 }
 async function controlState(){try{
  const c=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/control.json?t='+Date.now())).json();
@@ -154,31 +154,18 @@ async function controlState(){try{
 }catch(e){renderControl('Status kontrol gagal dimuat.')}}
 async function setBot(enabled){
  if(!enabled&&!confirm('STOP bot? Tidak ada entry baru. Posisi terbuka tetap dikelola SL/TP.'))return;
- let token=localStorage.getItem('gs_github_token');
- if(!token){
-  token=prompt('Sekali saja: masukkan GitHub fine-grained token repo gold-paper-bot (Contents: Read and write). Token hanya disimpan di browser HP ini.');
-  if(!token)return;
-  localStorage.setItem('gs_github_token',token.trim());token=token.trim();
+ const cmd=enabled?'START BOT':'STOP BOT';
+ let copied=false;
+ try{await navigator.clipboard.writeText(cmd);copied=true}catch(e){}
+ if(!copied){
+  const ta=document.createElement('textarea');ta.value=cmd;ta.style.position='fixed';ta.style.opacity='0';
+  document.body.appendChild(ta);ta.select();
+  try{copied=document.execCommand('copy')}catch(e){}
+  ta.remove();
  }
- $('btn-start').disabled=true;$('btn-stop').disabled=true;
- $('control-status').textContent='Mengirim perintah '+(enabled?'START':'STOP')+'…';
- try{
-  const api='https://api.github.com/repos/'+REPO+'/contents/control.json';
-  const head={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json'};
-  const cur=await(await fetch(api+'?ref=main',{headers:head})).json();
-  if(!cur.sha)throw new Error(cur.message||'control.json tidak ditemukan');
-  const body={message:(enabled?'START':'STOP')+' Gold Scalper from dashboard',
-   content:btoa(JSON.stringify({enabled:enabled,updated_by:'dashboard',updated_at:new Date().toISOString()},null,2)),
-   sha:cur.sha,branch:'main'};
-  const res=await fetch(api,{method:'PUT',headers:{...head,'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const out=await res.json();
-  if(!res.ok)throw new Error(out.message||('HTTP '+res.status));
-  botEnabled=enabled;
-  renderControl('Perintah terkirim. Bot menerapkan pada run berikutnya (maks ±1 menit).');
- }catch(e){
-  if(/401|403|Bad credentials/i.test(e.message))localStorage.removeItem('gs_github_token');
-  renderControl('Gagal: '+e.message);
- }
+ renderControl(copied
+  ?('Perintah "'+cmd+'" tersalin. Tempel & kirim ke chat asisten — bot menerapkan maks ±1 menit setelah diterima. Tanpa token.')
+  :('Kirim "'+cmd+'" ke chat asisten — bot menerapkan maks ±1 menit setelah diterima. Tanpa token.'));
 }
 $('btn-start').onclick=()=>setBot(true);
 $('btn-stop').onclick=()=>setBot(false);
