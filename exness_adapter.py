@@ -304,7 +304,7 @@ def write_status(c, result):
         # One consistent snapshot: capture the MT5 tick first, then align
         # each position's current price/profit to that exact tick, so
         # price, floating and equity on the dashboard never disagree.
-        tick = capture_tick(c)
+        tick = capture_tick(c, wait=1.5)
         pos_detail = [position_detail(p) for p in positions]
         if tick and fx:
             for pd_ in pos_detail:
@@ -460,7 +460,7 @@ def feed(c):
     m1 = conv(c.get_candles(SYMBOL, "M1", 300))
     m5 = conv(c.get_candles(SYMBOL, "M5", 288))
     acc = account_summary(c)
-    tick = capture_tick(c, wait=2.0)
+    tick = capture_tick(c, wait=1.0)
     data = {"ts": int(time.time()), "source": "Exness XAUUSDm",
             "price": ((tick["bid"] + tick["ask"]) / 2 if tick
                       else (m1[-1][4] if m1 else None)),
@@ -549,7 +549,7 @@ def sync(c):
             closed_tag = bool(out_deals)
         except Exception:
             pass
-        tick = capture_tick(c, wait=2.0)
+        tick = capture_tick(c, wait=1.0)
         beyond = False
         if tick:
             mid = (tick["bid"] + tick["ask"]) / 2

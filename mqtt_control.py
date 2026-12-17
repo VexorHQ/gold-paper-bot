@@ -184,12 +184,12 @@ def _read_one(broker, topic, wait):
             pass
     return found
 
-def read(topic=TOPIC, wait=2):
+def read(topic=TOPIC, wait=2, fallback=True):
     """EMQX first (only broker reachable from the VM; the others burn a
     10s connect timeout each and were the realtime lag). Fallback to
     the rest in parallel only if EMQX has nothing."""
     found = _read_one(BROKERS[0], topic, wait)
-    if not found:
+    if not found and fallback:
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=len(BROKERS) - 1) as ex:
             for part in ex.map(lambda b: _read_one(b, topic, wait), BROKERS[1:]):
@@ -210,7 +210,7 @@ if __name__ == "__main__":
         from concurrent.futures import ThreadPoolExecutor as _TPE
         def _lot_sync():
             try:
-                v, _h = read(LOT_TOPIC)
+                v, _h = read(LOT_TOPIC, wait=1, fallback=False)
                 parts = (v or "").split(":")
                 lot = round(float(parts[0]), 2)
                 ts = int(parts[1]) if len(parts) > 1 else 0
@@ -228,7 +228,7 @@ if __name__ == "__main__":
         here = os.path.dirname(os.path.abspath(__file__))
         cpath = os.path.join(here, "control.json")
         try:
-            val, host = read()
+            val, host = read(wait=1, fallback=False)
         except Exception as e:
             print(json.dumps({"ok": False, "error": str(e)})); sys.exit(0)
         raw_val = val or ""
