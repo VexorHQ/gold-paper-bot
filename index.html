@@ -85,15 +85,15 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <script>
 const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
-let liveOk=false,lastTick=null,tickCount=0,lastTickAt=0,activeSource=null,lastBid=null,lastAsk=null,stateAt=0;
+let liveOk=false,lastTick=null,tickCount=0,lastTickAt=0,activeSource=null,lastBid=null,lastAsk=null,stateAt=0,lastState=null,lastEx=null;
 setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB';renderStatus()},1000);
 function renderStatus(){
  const ago=lastTickAt?Math.round((Date.now()-lastTickAt)/1000):null;
  $('updated').innerHTML='<span class="ok">●</span> Harga XAUUSD spot · '+(activeSource||'menghubungkan…')+
  (lastBid?' · bid '+fmt(lastBid)+' · ask '+fmt(lastAsk):'')+(ago!=null?' · tick terakhir '+ago+' dtk lalu (#'+tickCount+')':'');
- if(stateAt){const m=Math.floor((Date.now()-stateAt)/60000);
-  $('q-age').textContent='State bot umur '+m+' menit'+(m>10?' — BASI, cek bot':'');
-  $('q-age').className='sub '+(m>10?'bad':'');}
+ if(stateAt){const sec=Math.max(0,Math.round((Date.now()-stateAt)/1000));
+  $('q-age').textContent='State bot umur '+sec+' dtk'+(sec>180?' — BASI, cek bot':' · sync Exness ±1 mnt, harga/equity live tiap dtk');
+  $('q-age').className='sub '+(sec>180?'bad':'');}
 }
 function applyTick(source,p,bid,ask){
  if(!p||isNaN(p))return;
@@ -102,7 +102,20 @@ function applyTick(source,p,bid,ask){
  if(bid)lastBid=bid;if(ask)lastAsk=ask;
  const el=$('price');el.textContent='$'+fmt(p);
  el.style.color=lastTick==null?'':p>lastTick?'#3fb950':p<lastTick?'#f85149':'';
- el.style.transition='color .3s';lastTick=p;renderStatus();
+ el.style.transition='color .3s';lastTick=p;liveEquity(p);renderStatus();
+}
+function liveEquity(p){
+ if(!lastState)return;const s=lastState,sn=s.snapshot||{};
+ let floating=sn.floating||0;
+ if(s.position){const d=s.position.side==='long'?1:-1,fx=s.fx_usdidr||sn.fx_usdidr||16700,sp=sn.spread??0.30;
+  floating=((p-s.position.entry)*d-sp)*(s.position.units||1)*fx;
+  $('position').textContent=s.position.side.toUpperCase()+' @ '+fmt(s.position.entry)+' · SL '+fmt(s.position.sl)+' · TP '+fmt(s.position.tp)+' · lot min 0,01 · floating '+(floating>=0?'+':'')+'Rp'+fmt(floating,0)+' (live)';}
+ const eq=s.equity+floating;
+ $('equity').textContent='Rp'+fmt(eq,0);$('equity').className='v '+(eq>=(s.start_equity||0)?'pos':'neg');
+ const dp=(eq-s.day_start_equity)/s.day_start_equity*100;
+ $('daypnl').textContent=(dp>=0?'+':'')+fmt(dp)+'% equity';$('daypnl').className='v '+(dp>=0?'pos':'neg');
+ if(lastEx&&s.position){const exEq=lastEx.balance+floating;
+  $('ex-balance').textContent=fmt(lastEx.balance,0)+' / '+fmt(exEq,0)+' '+(lastEx.currency||'')+' (equity live)';}
 }
 async function pollPrice(){try{
  const t=await(await fetch('https://biquote.io/api/XAUUSD')).json();
@@ -110,7 +123,7 @@ async function pollPrice(){try{
 }catch(e){}}
 pollPrice();setInterval(pollPrice,1000);
 async function state(){try{
- const s=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/state.json?t='+Date.now())).json(),sn=s.snapshot||{};
+ const s=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/state.json?t='+Date.now(),{cache:'no-store'})).json(),sn=s.snapshot||{};lastState=s;
  stateAt=sn.time?Date.parse(sn.time):0;
  const eq=s.equity+(sn.floating||0);
  $('equity').textContent='Rp'+fmt(eq,0);$('equity').className='v '+(eq>=(s.start_equity||0)?'pos':'neg');
@@ -129,13 +142,13 @@ async function state(){try{
  renderStatus();
 }catch(e){$('q-bot').innerHTML='<span class="bad">State gagal dimuat</span>'}}
 async function exness(){try{
- const x=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/exness.json?t='+Date.now())).json();
+ const x=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/exness.json?t='+Date.now(),{cache:'no-store'})).json();lastEx=x;
  $('ex-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span> · '+x.server+' · '+x.symbol:'<span class="bad">Tidak terhubung</span> · '+x.server;
  const cur=x.currency||'';
  $('ex-balance').textContent=fmt(x.balance,0)+' / '+fmt(x.equity,0)+' '+cur;
  $('ex-positions').textContent=(x.positions??'—')+' posisi';
- if(x.last_sync){const age=Math.max(0,Math.floor((Date.now()-Date.parse(x.last_sync))/60000));
-  $('ex-sync').textContent=new Date(x.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit'})+' WIB · umur '+age+' mnt';}
+ if(x.last_sync){const age=Math.max(0,Math.round((Date.now()-Date.parse(x.last_sync))/1000));
+  $('ex-sync').textContent=new Date(x.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+age+' dtk';}
  $('ex-event').textContent=(x.events&&x.events.length)?x.events.join(' · '):'';
 }catch(e){$('ex-status').innerHTML='<span class="bad">Status Exness belum tersedia</span>'}}
 let botEnabled=true;
@@ -146,7 +159,7 @@ function renderControl(msg){
  $('control-status').innerHTML=(botEnabled?'<span class="ok">● BOT START</span>':'<span class="neg">● BOT STOP</span>')+' · '+(msg||'Tanpa token: tap tombol, perintah tersalin, tempel & kirim ke chat asisten. STOP = tidak entry baru; posisi terbuka tetap dikelola SL/TP.');
 }
 async function controlState(){try{
- const c=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/control.json?t='+Date.now())).json();
+ const c=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/control.json?t='+Date.now(),{cache:'no-store'})).json();
  botEnabled=c.enabled!==false;renderControl();
 }catch(e){renderControl('Status kontrol gagal dimuat.')}}
 async function setBot(enabled){
@@ -166,5 +179,5 @@ async function setBot(enabled){
 }
 $('btn-start').onclick=()=>setBot(true);
 $('btn-stop').onclick=()=>setBot(false);
-state();setInterval(state,5000);exness();setInterval(exness,5000);controlState();setInterval(controlState,5000);
+state();setInterval(state,3000);exness();setInterval(exness,3000);controlState();setInterval(controlState,5000);
 </script></body></html>
