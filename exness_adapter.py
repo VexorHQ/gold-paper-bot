@@ -166,6 +166,41 @@ def fetch_history(c, tries=3):
     return hist
 
 
+def build_history(raw_deals):
+    """Closed-position rows exactly as MT5 History shows them.
+
+    The OUT deal alone is misleading (Junes 17 Dec 2026, "history
+    inaccurate"): its action is the CLOSING side (a closed SELL
+    position shows as BUY) and its price is the close price, so the
+    dashboard disagreed with MT5 on direction and price. Pair each
+    OUT deal with the IN deal of the same position_id: type/open
+    price/open time come from IN, close price/time/profit from OUT.
+    """
+    ins = {}
+    for d in raw_deals:
+        if getattr(d, "entry", "") == "IN":
+            ins.setdefault(d.position_id, []).append(d)
+    rows = []
+    for d in raw_deals:
+        if getattr(d, "entry", "") != "OUT":
+            continue
+        in_deals = ins.get(d.position_id) or []
+        first_in = min(in_deals, key=lambda x: x.time) if in_deals else None
+        pos_type = first_in.action if first_in else (
+            "SELL" if d.action == "BUY" else "BUY")
+        rows.append({
+            "deal": d.deal, "symbol": d.symbol, "position_id": d.position_id,
+            "type": pos_type, "action": d.action,
+            "open_time": first_in.time if first_in else None,
+            "open_price": (first_in.price if first_in
+                           else getattr(d, "price_position", 0) or None),
+            "time": d.time, "price": d.price, "volume": d.volume,
+            "profit": d.profit, "sl": d.sl, "tp": d.tp,
+            "comment": d.comment,
+        })
+    return sorted(rows, key=lambda x: x["time"])
+
+
 def write_status(c, result):
     """Publish-safe MT5 account truth for dashboard. Never credentials.
     Every number here is read from the Exness MT5 account itself —
@@ -235,6 +270,7 @@ def write_status(c, result):
         prev_tickets = sorted(d.get("ticket") for d in prev_status.get("positions_detail") or [])
         cur_tickets = sorted(p.ticket for p in positions)
         if (prev_deals
+                and all("open_price" in d for d in prev_deals)
                 and prev_status.get("positions") == len(positions)
                 and prev_tickets == cur_tickets
                 and cache_age < 300):
@@ -245,15 +281,7 @@ def write_status(c, result):
         if hist is not None:
             try:
                 raw_deals = hist[0] if isinstance(hist, tuple) else hist
-                fetched = [{"deal": d.deal, "symbol": d.symbol,
-                            "time": d.time, "action": d.action,
-                            "price": d.price, "volume": d.volume,
-                            "profit": d.profit, "sl": d.sl, "tp": d.tp,
-                            "position_id": d.position_id,
-                            "comment": d.comment}
-                           for d in raw_deals
-                           if getattr(d, "entry", "") == "OUT"]
-                fetched = sorted(fetched, key=lambda x: x["time"])[-100:]
+                fetched = build_history(raw_deals)[-100:]
                 # An empty/failed fetch must never wipe a good cache.
                 if fetched:
                     deals = fetched
