@@ -26,6 +26,10 @@ h1{font-size:21px;margin:0}.badge{background:#e8b93e;color:#14100a;font-weight:8
 .dot{width:20px;height:20px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800}
 .dot.y{background:#12351f;color:#3fb950}.dot.n{background:#3a2a10;color:#f0a13e}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;border-bottom:1px solid #1e2634;text-align:right}td:first-child,th:first-child{text-align:left}
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+.btn{flex:1;min-width:140px;min-height:52px;border:0;border-radius:12px;font-size:16px;font-weight:800;cursor:pointer}
+.btn.start{background:#238636;color:#fff}.btn.stop{background:#da3633;color:#fff}
+.btn:disabled{opacity:.38;cursor:not-allowed}
 .warn{color:#93a0b4;font-size:12px;line-height:1.6;margin-top:14px}
 @media(max-width:760px){aside{display:none}main{padding:14px}.q3{grid-template-columns:1fr}.price{font-size:38px}.tv{height:420px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -39,6 +43,12 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <main>
 <div class="top"><h1>Gold Scalper <span class="badge">PAPER + DEMO EXNESS</span></h1><div class="sub" id="clock">— WIB</div></div>
 <div class="sub">Bot scalping XAUUSD · chart TradingView live · strategi EA MT5 · sesi 14.00–03.00 WIB</div>
+
+<div class="controls">
+<button class="btn start" id="btn-start" type="button">▶ START BOT</button>
+<button class="btn stop" id="btn-stop" type="button">■ STOP BOT</button>
+</div>
+<div class="sub" id="control-status">Kontrol bot memuat… STOP = tidak entry baru; posisi terbuka tetap dikelola SL/TP.</div>
 
 <div class="q3">
 <div class="card"><div class="k">1 · Bot jalan?</div><div class="v" id="q-bot">Memuat…</div><div class="sub" id="q-age"></div></div>
@@ -131,5 +141,46 @@ async function exness(){try{
   $('ex-sync').textContent=new Date(x.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit'})+' WIB · umur '+age+' mnt';}
  $('ex-event').textContent=(x.events&&x.events.length)?x.events.join(' · '):'';
 }catch(e){$('ex-status').innerHTML='<span class="bad">Status Exness belum tersedia</span>'}}
-state();setInterval(state,30000);exness();setInterval(exness,30000);
+const REPO='VexorHQ/gold-paper-bot';
+let botEnabled=true;
+function renderControl(msg){
+ $('btn-start').disabled=botEnabled;
+ $('btn-stop').disabled=!botEnabled;
+ $('control-status').innerHTML=(botEnabled?'<span class="ok">● BOT START</span>':'<span class="neg">● BOT STOP</span>')+' · '+(msg||'STOP = tidak entry baru; posisi terbuka tetap dikelola SL/TP.');
+}
+async function controlState(){try{
+ const c=await(await fetch('control.json?t='+Date.now())).json();
+ botEnabled=c.enabled!==false;renderControl();
+}catch(e){renderControl('Status kontrol gagal dimuat.')}}
+async function setBot(enabled){
+ if(!enabled&&!confirm('STOP bot? Tidak ada entry baru. Posisi terbuka tetap dikelola SL/TP.'))return;
+ let token=localStorage.getItem('gs_github_token');
+ if(!token){
+  token=prompt('Sekali saja: masukkan GitHub fine-grained token repo gold-paper-bot (Contents: Read and write). Token hanya disimpan di browser HP ini.');
+  if(!token)return;
+  localStorage.setItem('gs_github_token',token.trim());token=token.trim();
+ }
+ $('btn-start').disabled=true;$('btn-stop').disabled=true;
+ $('control-status').textContent='Mengirim perintah '+(enabled?'START':'STOP')+'…';
+ try{
+  const api='https://api.github.com/repos/'+REPO+'/contents/control.json';
+  const head={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json'};
+  const cur=await(await fetch(api+'?ref=main',{headers:head})).json();
+  if(!cur.sha)throw new Error(cur.message||'control.json tidak ditemukan');
+  const body={message:(enabled?'START':'STOP')+' Gold Scalper from dashboard',
+   content:btoa(JSON.stringify({enabled:enabled,updated_by:'dashboard',updated_at:new Date().toISOString()},null,2)),
+   sha:cur.sha,branch:'main'};
+  const res=await fetch(api,{method:'PUT',headers:{...head,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const out=await res.json();
+  if(!res.ok)throw new Error(out.message||('HTTP '+res.status));
+  botEnabled=enabled;
+  renderControl('Perintah terkirim. Bot menerapkan pada run berikutnya (maks ±5 menit).');
+ }catch(e){
+  if(/401|403|Bad credentials/i.test(e.message))localStorage.removeItem('gs_github_token');
+  renderControl('Gagal: '+e.message);
+ }
+}
+$('btn-start').onclick=()=>setBot(true);
+$('btn-stop').onclick=()=>setBot(false);
+state();setInterval(state,30000);exness();setInterval(exness,30000);controlState();setInterval(controlState,30000);
 </script></body></html>

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state.json")
 PAUSE = os.path.join(HERE, "PAUSE")
+CONTROL = os.path.join(HERE, "control.json")
 SPREAD = 0.30
 RISK_PCT = 0.005
 
@@ -68,6 +69,15 @@ def atr(candles, period=14):
         a = tr if a is None else (a * (period-1) + tr) / period
         out[i] = a
     return out
+
+def bot_enabled():
+    if os.path.exists(PAUSE):
+        return False
+    try:
+        with open(CONTROL) as f:
+            return bool(json.load(f).get("enabled", True))
+    except Exception:
+        return True
 
 def load_state():
     if os.path.exists(STATE):
@@ -156,7 +166,7 @@ def process(st, cs, price, now_ts, m5=()):
         daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
         if (sig != "none" and not st["position"] and in_session
                 and st["entries_today"] < 8 and daily_pnl_pct > -0.02
-                and bar_end >= st["cooldown_until"] and a[i] > 0 and not os.path.exists(PAUSE)
+                and bar_end >= st["cooldown_until"] and a[i] > 0 and bot_enabled()
                 and SPREAD <= 0.35 * a[i]):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
@@ -202,7 +212,8 @@ def process(st, cs, price, now_ts, m5=()):
         "in_session": 7 <= now.hour < 20 and not (now.weekday() == 4 and now.hour >= 18),
         "floating": round(floating, 2),
         "candles": [[c[0], c[1], c[2], c[3], c[4]] for c in cs[-120:]],
-        "paused": os.path.exists(PAUSE),
+        "paused": not bot_enabled(),
+        "enabled": bot_enabled(),
         "entries_today": st["entries_today"],
         "day_pnl_pct": round((st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"]*100,2),
         "halted": (st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"] <= -0.02,
@@ -213,7 +224,7 @@ def process(st, cs, price, now_ts, m5=()):
     cross = (r[-2]<50<=r[-1]) if tr=="up" and len(r)>1 else (r[-2]>50>=r[-1]) if tr=="down" and len(r)>1 else False
     reasons=[
       ("sesi","Sesi 14.00–03.00 WIB",sn["in_session"]),
-      ("pause","Bot tidak di-pause",not sn["paused"]),
+      ("pause","Bot START (tidak di-stop)",not sn["paused"]),
       ("halt","Belum kena halt rugi 2%",not sn["halted"]),
       ("spread",f"Volatilitas ATR {sn["atr"]} (perlu ≥ {sn["atr_needed"]})",SPREAD<=0.35*(a[-1] if a else 0)),
       ("tren",f"Tren M5 jelas ({tr.upper()})",tr!="flat"),
