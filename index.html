@@ -143,7 +143,7 @@ function tock(){tickCount++;lastTickAt=Date.now();
  if(!anchor){lastBid=feedBid;lastAsk=feedAsk;$('price').textContent=fmt(feedBid,3);renderStatus();return;}
  renderTick();}
 async function state(){try{
- const s=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/state.json?t='+Date.now(),{cache:'no-store'})).json();renderState(s);
+ const s=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/state/state.json?t='+Date.now(),{cache:'no-store'})).json();renderState(s);
 }catch(e){}}
 function renderState(s){try{const sn=s.snapshot||{};lastState=s;
  stateAt=sn.time?Date.parse(sn.time):0;
@@ -155,7 +155,7 @@ function renderState(s){try{const sn=s.snapshot||{};lastState=s;
  renderStatus();
 }catch(e){$('q-bot').innerHTML='<span class="bad">State gagal dimuat</span>'}}
 async function exness(){try{
- const x=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/exness.json?t='+Date.now(),{cache:'no-store'})).json();renderExness(x);
+ const x=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/state/exness.json?t='+Date.now(),{cache:'no-store'})).json();renderExness(x);
 }catch(e){}}
 function renderExness(x){try{lastEx=x;
  $('ex-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span> · '+x.server+' · '+x.symbol:'<span class="bad">Tidak terhubung</span> · '+x.server;
@@ -226,7 +226,7 @@ async function setBot(enabled){
 $('btn-start').onclick=()=>setBot(true);
 $('btn-stop').onclick=()=>setBot(false);
 async function fresh(){try{
- const d=await(await fetch('https://api.github.com/repos/VexorHQ/gold-paper-bot/contents/dashboard.json?ref=main',{cache:'no-store',headers:{'Accept':'application/vnd.github.raw+json'}})).json();
+ const d=await(await fetch('https://api.github.com/repos/VexorHQ/gold-paper-bot/contents/dashboard.json?ref=state',{cache:'no-store',headers:{'Accept':'application/vnd.github.raw+json'}})).json();
  if(d.state)renderState(d.state); if(d.exness)renderExness(d.exness);
 }catch(e){}}
 state();setInterval(state,10000);exness();setInterval(exness,5000);controlState();setInterval(controlState,5000);tick();setInterval(tick,1000);

@@ -12,9 +12,19 @@ if ! (exec 3<>/dev/tcp/127.0.0.1/18080) 2>/dev/null; then
 fi
 EXNESS_LIVE_ORDERS=1 timeout 120 .venv/bin/python exness_adapter.py all || python3 bot.py
 python3 -c "import json;json.dump({'state':json.load(open('state.json')),'exness':json.load(open('exness.json'))},open('dashboard.json','w'))" 2>/dev/null || true
-if ! git diff --quiet -- state.json exness.json dashboard.json; then
-  git add state.json exness.json dashboard.json
-  git -c user.name=VexorHQ -c user.email=vexordev@proton.me commit -qm "gold scalper state" || true
-  git pull --rebase -q 2>/dev/null || true
-  git push -q 2>/dev/null || git push -q
+# Publish state to the `state` branch only: committing state to main every
+# ~30s saturates GitHub Pages builds and the dashboard code never deploys.
+WT=~/workspace/gold-paper-bot-state
+if [ ! -d "$WT/.git" ] && [ ! -f "$WT/.git" ]; then
+  git fetch -q origin state 2>/dev/null || true
+  git worktree add -q "$WT" state 2>/dev/null || git worktree add -q -b state "$WT" origin/state 2>/dev/null || true
+fi
+if [ -d "$WT" ]; then
+  cp state.json exness.json dashboard.json "$WT"/ 2>/dev/null || true
+  if ! git -C "$WT" diff --quiet -- state.json exness.json dashboard.json; then
+    git -C "$WT" add state.json exness.json dashboard.json
+    git -C "$WT" -c user.name=VexorHQ -c user.email=vexordev@proton.me commit -qm "gold scalper state" || true
+    git -C "$WT" pull --rebase -q 2>/dev/null || true
+    git -C "$WT" push -q origin state 2>/dev/null || git -C "$WT" push -q origin state || true
+  fi
 fi
