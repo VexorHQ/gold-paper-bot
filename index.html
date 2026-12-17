@@ -149,6 +149,9 @@ main{perspective:900px}
 @keyframes ringspin{from{transform:rotateX(70deg) rotateY(0deg) rotateZ(0deg)}to{transform:rotateX(70deg) rotateY(360deg) rotateZ(360deg)}}
 @keyframes cubespin{from{transform:rotateX(-22deg) rotateY(0deg)}to{transform:rotateX(338deg) rotateY(360deg)}}
 @keyframes particlefloat{from{transform:translate3d(0,8px,20px) scale(.75);opacity:.45}to{transform:translate3d(-10px,-14px,58px) scale(1.35);opacity:1}}
+.hero .scene3d canvas{position:absolute;inset:-14px -20px;width:calc(100% + 40px);height:calc(100% + 28px);display:block}
+.hero .scene3d.webgl::before,.hero .scene3d.webgl .orb,.hero .scene3d.webgl .ring,.hero .scene3d.webgl .cube{display:none}
+.hero .scene3d::after{z-index:3}
 @media(max-width:760px){.hero{padding-top:20px}.hero .scene3d{height:174px}.hero .price{font-size:52px;max-width:100%}}
 .card{transform-style:preserve-3d}
 .q3 .card,.grid>.card{transition:transform .4s var(--ease),border-color .3s}
@@ -200,7 +203,7 @@ main{perspective:900px}
 <div class="card"><div class="k">3 · Status entry agresif?</div><div class="v" id="q-why" style="font-size:15px">—</div></div>
 </div>
 
-<div class="card hero" id="harga-card"><div class="scene3d" aria-hidden="true"><div class="orb"></div><div class="ring"></div><div class="ring r2"></div><div class="cube"><i></i><i></i><i></i><i></i><i></i><i></i></div><span class="particle p1"></span><span class="particle p2"></span><span class="particle p3"></span></div><div class="sym">XAUUSDm · EMAS · MT5 EXNESS</div>
+<div class="card hero" id="harga-card"><div class="scene3d" id="scene3d" aria-hidden="true"><canvas id="gold3d"></canvas><div class="orb"></div><div class="ring"></div><div class="ring r2"></div><div class="cube"><i></i><i></i><i></i><i></i><i></i><i></i></div><span class="particle p1"></span><span class="particle p2"></span><span class="particle p3"></span></div><div class="sym">XAUUSDm · EMAS · MT5 EXNESS</div>
 <div class="price" id="price">—</div><canvas id="spark" aria-hidden="true"></canvas>
 <div class="sub" id="updated">Harga XAUUSDm MT5 Exness menghubungkan…</div>
 <div class="chips"><span class="chip">Bid <b id="chip-bid">—</b></span><span class="chip">Ask <b id="chip-ask">—</b></span><span class="chip">Spread <b id="chip-spread">—</b></span><span class="chip">Vote <b id="chip-vote">—</b></span><span class="chip">Tren <b id="chip-trend">—</b></span></div>
@@ -613,6 +616,79 @@ fresh();setInterval(fresh,15000);
     }
     requestAnimationFrame(sway);
   })();
+})();
+</script>
+
+<script>
+(function(){
+  var scene=document.getElementById('scene3d'),canvas=document.getElementById('gold3d'),hero=document.getElementById('harga-card');
+  if(!scene||!canvas)return;
+  var gl=canvas.getContext('webgl',{alpha:true,antialias:true,premultipliedAlpha:true,powerPreference:'high-performance'})||canvas.getContext('experimental-webgl');
+  if(!gl)return;
+  var vs='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+  var fs=[
+  'precision highp float;uniform vec2 R;uniform float T;uniform vec2 M;',
+  'mat3 rotX(float a){float c=cos(a),s=sin(a);return mat3(1.,0.,0.,0.,c,-s,0.,s,c);}',
+  'mat3 rotY(float a){float c=cos(a),s=sin(a);return mat3(c,0.,s,0.,1.,0.,-s,0.,c);}',
+  'mat3 rotZ(float a){float c=cos(a),s=sin(a);return mat3(c,-s,0.,s,c,0.,0.,0.,1.);}',
+  'float hash(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}',
+  'float noise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}',
+  'vec3 env(vec3 d){float h=clamp(d.y*.5+.5,0.,1.);vec3 c=mix(vec3(.015,.025,.055),vec3(.16,.24,.42),pow(h,1.6));',
+  'c+=vec3(1.,.72,.28)*pow(max(dot(d,normalize(vec3(-.55,.75,.45))),0.),14.)*2.6;',
+  'c+=vec3(.45,.72,1.)*pow(max(dot(d,normalize(vec3(.75,.25,.35))),0.),10.)*.85;',
+  'c+=vec3(1.,.9,.62)*pow(max(dot(d,normalize(vec3(.05,1.,-.25))),0.),42.)*2.4;',
+  'float win=smoothstep(.92,.995,sin(d.x*7.+1.7)*sin(d.y*10.));c+=vec3(.55,.68,.9)*win*.07;return c;}',
+  'float torus(vec3 p,float r,float t){vec2 q=vec2(length(p.xz)-r,p.y);return length(q)-t;}',
+  'vec2 map(vec3 p){vec3 c=vec3(0.,.10+sin(T*1.15)*.045,0.);vec3 q=p-c;',
+  'float detail=sin(atan(q.z,q.x)*18.+T*.7)*sin(q.y*24.)*.0018;',
+  'vec2 res=vec2(length(q)-.68-detail,1.);',
+  'vec3 r1=rotZ(.34)*rotX(1.18+sin(T*.42)*.16)*rotY(T*.38)*(p-c);float d1=torus(r1,.94,.034);if(d1<res.x)res=vec2(d1,2.);',
+  'vec3 r2=rotZ(-.22)*rotX(-1.02+cos(T*.36)*.13)*rotY(-T*.27)*(p-c);float d2=torus(r2,1.04,.020);if(d2<res.x)res=vec2(d2,3.);',
+  'float fl=p.y+.91;if(fl<res.x)res=vec2(fl,4.);return res;}',
+  'vec3 normal(vec3 p){vec2 e=vec2(.0015,0.);float d=map(p).x;return normalize(vec3(map(p+e.xyy).x-d,map(p+e.yxy).x-d,map(p+e.yyx).x-d));}',
+  'vec3 shade(vec3 p,vec3 n,vec3 rd,float mat){vec3 v=-rd;vec3 l=normalize(vec3(-.55,.82,.48));vec3 l2=normalize(vec3(.72,.28,.42));',
+  'float fres=pow(1.-max(dot(n,v),0.),5.);vec3 refl=reflect(rd,n);',
+  'if(mat>3.5){vec2 g=abs(fract(p.xz*2.4)-.5);float line=1.-smoothstep(.035,.075,min(g.x,g.y));',
+  'float fade=exp(-length(p.xz)*.72);float shadow=exp(-pow(length(p.xz-vec2(.08,.05))/.72,2.));',
+  'vec3 c=vec3(.012,.018,.035)+env(refl)*.20+vec3(.10,.22,.48)*line*fade+vec3(.65,.38,.06)*pow(fade,2.)*.34;',
+  'return c*(1.-shadow*.58);}',
+  'vec3 base=mat<1.5?vec3(1.,.58,.13):(mat<2.5?vec3(1.,.70,.24):vec3(.62,.76,1.));',
+  'float rough=.055+noise(p*9.)*.075;vec3 envc=env(refl);',
+  'vec3 f0=base;vec3 F=f0+(1.-f0)*fres;',
+  'float dif=max(dot(n,l),0.)*.24+max(dot(n,l2),0.)*.10;',
+  'vec3 h=normalize(l+v);float spec=pow(max(dot(n,h),0.),mix(180.,42.,rough))*2.5;',
+  'vec3 h2=normalize(l2+v);float spec2=pow(max(dot(n,h2),0.),90.)*.75;',
+  'vec3 c=base*dif+envc*F*(1.-rough*.55)+vec3(1.,.86,.55)*spec+vec3(.55,.75,1.)*spec2;',
+  'if(mat<1.5){vec3 q=rotY(T*.55)*(p-vec3(0.,.10+sin(T*1.15)*.045,0.));float band=smoothstep(.055,.018,abs(q.y));float groove=smoothstep(.86,1.,sin(atan(q.z,q.x)*18.));c*=1.-band*.13-groove*.025;}',
+  'return c;}',
+  'void main(){vec2 uv=(gl_FragCoord.xy*2.-R)/min(R.x,R.y);uv.y+=.08;',
+  'vec3 ro=vec3(M.x*.18,.20+M.y*.09,2.02);vec3 ta=vec3(0.,-.02,0.);',
+  'vec3 fw=normalize(ta-ro);vec3 ri=normalize(cross(vec3(0,1,0),fw));vec3 up=cross(fw,ri);',
+  'vec3 rd=normalize(fw*1.24+uv.x*ri+uv.y*up);float t=0.,mat=0.;bool hit=false;',
+  'for(int i=0;i<80;i++){vec3 p=ro+rd*t;vec2 d=map(p);if(d.x<.0012){hit=true;mat=d.y;break;}t+=d.x*.82;if(t>8.)break;}',
+  'float glow=exp(-length(uv-vec2(0.,.12))*1.65);vec3 bg=vec3(.30,.18,.035)*glow+vec3(.015,.05,.13)*exp(-length(uv-vec2(.75,.35))*2.);',
+  'vec3 col=bg;float alpha=clamp(glow*.42,0.,.48);',
+  'if(hit){vec3 p=ro+rd*t;vec3 n=normal(p);col=shade(p,n,rd,mat);alpha=mat>3.5?clamp(.88-length(p.xz)*.10,.25,.92):1.;',
+  'if(mat>3.5){vec3 rr=reflect(rd,n);float rt=.02;for(int i=0;i<42;i++){vec3 rp=p+rr*rt;vec2 d=map(rp);if(d.x<.002&&d.y<3.5){col+=shade(rp,normal(rp),rr,d.y)*.34;break;}rt+=max(d.x*.8,.012);if(rt>4.)break;}}}',
+  'col=col/(col+.52);col=pow(col,vec3(.72));gl_FragColor=vec4(col*alpha,alpha);}'
+  ].join('\n');
+  function sh(type,src){var x=gl.createShader(type);gl.shaderSource(x,src);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS)){console.warn(gl.getShaderInfoLog(x));return null;}return x;}
+  var a=sh(gl.VERTEX_SHADER,vs),b=sh(gl.FRAGMENT_SHADER,fs);if(!a||!b)return;
+  var pr=gl.createProgram();gl.attachShader(pr,a);gl.attachShader(pr,b);gl.linkProgram(pr);
+  if(!gl.getProgramParameter(pr,gl.LINK_STATUS))return;
+  gl.useProgram(pr);scene.classList.add('webgl');
+  var buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  var loc=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  var uR=gl.getUniformLocation(pr,'R'),uT=gl.getUniformLocation(pr,'T'),uM=gl.getUniformLocation(pr,'M');
+  var mx=0,my=0,tx=0,ty=0,t0=performance.now(),reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  hero.addEventListener('pointermove',function(e){var r=hero.getBoundingClientRect();tx=((e.clientX-r.left)/r.width)*2-1;ty=((e.clientY-r.top)/r.height)*2-1;});
+  function resize(){var r=scene.getBoundingClientRect(),d=Math.min(window.devicePixelRatio||1,2);canvas.width=Math.max(2,Math.round((r.width+40)*d));canvas.height=Math.max(2,Math.round((r.height+28)*d));gl.viewport(0,0,canvas.width,canvas.height);}
+  resize();window.addEventListener('resize',resize);
+  function frame(now){requestAnimationFrame(frame);if(document.hidden||!canvas.offsetParent)return;
+    var t=reduced?1.2:(now-t0)/1000;mx+=(tx-mx)*.045;my+=(ty-my)*.045;
+    gl.uniform2f(uR,canvas.width,canvas.height);gl.uniform1f(uT,t);gl.uniform2f(uM,mx+Math.sin(t*.45)*.16,my+Math.cos(t*.38)*.08);
+    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLES,0,3);}
+  requestAnimationFrame(frame);
 })();
 </script>
 </body></html>
