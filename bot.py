@@ -16,7 +16,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state.json")
 PAUSE = os.path.join(HERE, "PAUSE")
 CONTROL = os.path.join(HERE, "control.json")
+MARKET = os.path.join(HERE, "market.json")
+EXNESS = os.path.join(HERE, "exness.json")
+FX = 16700.0  # USDIDR, refreshed in main()
 SPREAD = 0.30
+SOURCE = "biquote"
 RISK_PCT = 0.005
 
 def fetch(url):
@@ -105,7 +109,7 @@ def trend_at(m5, t, cl):
 
 def close_position(st, events, exit_px, reason, when_ts):
     pos = st["position"]; d = 1 if pos["side"] == "long" else -1
-    pnl = (exit_px - pos["entry"]) * d * pos["units"] - SPREAD * pos["units"]
+    pnl = ((exit_px - pos["entry"]) * d - SPREAD) * pos["units"] * FX
     st["equity"] += pnl
     st["trades"].append({**pos, "exit": exit_px, "reason": reason,
                          "pnl": round(pnl, 2),
@@ -171,7 +175,7 @@ def process(st, cs, price, now_ts, m5=()):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
             dist = 1.5 * a[i]
-            units = (st["equity"] * RISK_PCT) / dist
+            units = (st["equity"] * RISK_PCT) / (dist * FX)  # oz; equity IDR
             st["position"] = {"side": sig, "entry": entry,
                               "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
                               "risk_dist": dist, "units": units, "be": False,
@@ -194,13 +198,13 @@ def process(st, cs, price, now_ts, m5=()):
     # halt 2% realized+unrealized: close + block
     if st["position"]:
         p0=st["position"]; d0=1 if p0["side"]=="long" else -1
-        fl0=(price-p0["entry"])*d0*p0["units"]-SPREAD*p0["units"]
+        fl0=((price-p0["entry"])*d0-SPREAD)*p0["units"]*FX
         if (st["equity"]+fl0-st["day_start_equity"])/st["day_start_equity"] <= -0.02:
             close_position(st, events, price, "halt", now_ts)
     floating = 0.0
     if st["position"]:
         p = st["position"]; d = 1 if p["side"] == "long" else -1
-        floating = (price - p["entry"]) * d * p["units"] - SPREAD * p["units"]
+        floating = ((price - p["entry"]) * d - SPREAD) * p["units"] * FX
     now = datetime.fromtimestamp(now_ts, timezone.utc)
     st["snapshot"] = {
         "time": now.isoformat(), "price": price,
@@ -217,7 +221,9 @@ def process(st, cs, price, now_ts, m5=()):
         "entries_today": st["entries_today"],
         "day_pnl_pct": round((st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"]*100,2),
         "halted": (st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"] <= -0.02,
-        "spread": SPREAD, "atr_needed": round(SPREAD/0.35,2),
+        "spread": SPREAD, "atr_needed": round(SPREAD/0.35,2), "source": SOURCE,
+        "currency": "IDR", "fx_usdidr": FX,
+        "risk_budget_idr": round(st["equity"]*RISK_PCT),
     }
     sn=st["snapshot"]; tr=sn["trend"]
     pull = any(r[j]<=40 for j in range(max(0,len(r)-4),len(r)-1)) if tr=="up" else any(r[j]>=60 for j in range(max(0,len(r)-4),len(r)-1)) if tr=="down" else False
@@ -238,25 +244,56 @@ def process(st, cs, price, now_ts, m5=()):
     return events, floating
 
 def main():
+    global SPREAD, SOURCE, FX
     st = load_state()
     now = datetime.now(timezone.utc)
     today = datetime.fromtimestamp(time.time()-20*3600, timezone.utc).strftime("%Y-%m-%d")
     if st["day"] != today:
         st["day"] = today; st["day_start_equity"] = st["equity"]
         st["entries_today"] = 0
-    tick = fetch("https://biquote.io/api/XAUUSD")
-    price = float(tick["mid"])
-    global SPREAD
-    if tick.get("spread"):
-        SPREAD = round(float(tick["spread"]), 2)
-    cs = [c for c in candles_1m() if c[0] + 60 <= time.time()]
-    m5 = candles_5m()
+    # USDIDR for IDR sizing/PnL (cache fallback in state)
+    try:
+        FX = float(fetch("https://open.er-api.com/v6/latest/USD")["rates"]["IDR"])
+        st["fx_usdidr"] = FX
+    except Exception:
+        FX = float(st.get("fx_usdidr", 16700.0))
+    # Rebase capital to latest demo balance (Junes changed 500k -> 5,000,000)
+    try:
+        ex = json.load(open(EXNESS))
+        bal = float(ex["balance"])
+        if not st["position"] and st.get("currency") != "IDR":
+            st["archived_trades"] = st.get("trades", [])
+            st["trades"] = []; st["entries_today"] = 0
+            st["equity"] = st["start_equity"] = st["day_start_equity"] = bal
+            st["currency"] = "IDR"; st["rebased_at"] = now.isoformat()
+        elif not st["position"] and abs(bal - st["start_equity"]) > 0.01 and not st["trades"]:
+            st["equity"] = st["start_equity"] = st["day_start_equity"] = bal
+    except Exception:
+        pass
+    # Primary data: latest Exness XAUUSDm candles; fallback biquote
+    cs = m5 = None; price = None
+    try:
+        mk = json.load(open(MARKET))
+        if time.time() - mk["ts"] < 180 and mk["candles_1m"]:
+            cs = [tuple(c) for c in mk["candles_1m"] if c[0] + 60 <= time.time()]
+            m5 = [tuple(c) for c in mk["candles_5m"]]
+            price = float(mk["price"]); SOURCE = "Exness XAUUSDm"
+    except Exception:
+        pass
+    if cs is None:
+        tick = fetch("https://biquote.io/api/XAUUSD")
+        price = float(tick["mid"])
+        if tick.get("spread"):
+            SPREAD = round(float(tick["spread"]), 2)
+        cs = [c for c in candles_1m() if c[0] + 60 <= time.time()]
+        m5 = candles_5m(); SOURCE = "biquote (fallback)"
     events, floating = process(st, cs, price, time.time(), m5)
     tmp=STATE+".tmp"
     with open(tmp,"w") as f: json.dump(st,f)
     os.replace(tmp,STATE)
-    print(json.dumps({"price": price, "equity": round(st["equity"], 2),
-                      "floating": round(floating, 2),
+    print(json.dumps({"price": price, "source": SOURCE,
+                      "equity_idr": round(st["equity"]),
+                      "floating_idr": round(floating),
                       "position": st["position"]["side"] if st["position"] else None,
                       "trades": len(st["trades"]), "events": events,
                       "trend": st["snapshot"]["trend"], "rsi": st["snapshot"]["rsi"]}))

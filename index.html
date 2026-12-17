@@ -64,7 +64,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <div class="sub" style="margin-top:6px">Chart: TradingView · OANDA:XAUUSD · 1 menit · live tanpa refresh. Harga di atas XAUUSD spot feed MT5 — instrumen sama, selisih antar-broker kecil.</div>
 
 <div class="grid">
-<div class="card"><div class="k">Equity paper (modal $1.000)</div><div class="v" id="equity">—</div></div>
+<div class="card"><div class="k">Equity bot (basis demo Exness IDR)</div><div class="v" id="equity">—</div></div>
 <div class="card"><div class="k">P&amp;L hari ini</div><div class="v" id="daypnl">—</div></div>
 <div class="card"><div class="k">Posisi aktif</div><div class="v" id="position" style="font-size:15px">—</div></div>
 <div class="card"><div class="k">Tren M5 · RSI M1 · ATR</div><div class="v" id="indicators" style="font-size:16px">—</div></div>
@@ -83,7 +83,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 
 <div class="card" id="riwayat" style="margin-top:12px"><b>Riwayat trade</b><div id="trades" class="sub" style="margin-top:8px">Belum ada trade.</div></div>
 
-<p class="warn">PAPER + DEMO EXNESS, bukan uang nyata dan bukan bukti profit. Posisi paper dimirror ke demo Exness; PnL demo IDR tidak sebanding persentase paper $. Sinyal bot dari XAUUSD spot feed MT5 (biquote), spread aktual feed, risk 0,5% equity/trade, halt rugi 2%/hari, tanpa martingale/grid. Sinyal memang jarang (±29 trade/6 minggu backtest proxy lama). Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
+<p class="warn">PAPER + DEMO EXNESS, bukan uang nyata dan bukan bukti profit. Posisi paper dimirror ke demo Exness; Modal bot mengikuti saldo demo terbaru (Rp5.000.000), risk 0,5% = Rp25.000/trade; lot minimum 0,01 bisa melebihi budget sehingga entry di-skip jujur. Sinyal dari candle Exness XAUUSDm terbaru tiap menit (fallback biquote berlabel), halt rugi 2%/hari, tanpa martingale/grid. Sinyal memang jarang (±29 trade/6 minggu backtest proxy lama). Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -116,7 +116,7 @@ async function state(){try{
  const s=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/state.json?t='+Date.now())).json(),sn=s.snapshot||{};
  stateAt=sn.time?Date.parse(sn.time):0;
  const eq=s.equity+(sn.floating||0);
- $('equity').textContent='$'+fmt(eq);$('equity').className='v '+(eq>=1000?'pos':'neg');
+ $('equity').textContent='Rp'+fmt(eq,0);$('equity').className='v '+(eq>=(s.start_equity||0)?'pos':'neg');
  const dp=sn.day_pnl_pct!=null?sn.day_pnl_pct:(eq-s.day_start_equity)/s.day_start_equity*100;
  $('daypnl').textContent=(dp>=0?'+':'')+fmt(dp)+'% equity';$('daypnl').className='v '+(dp>=0?'pos':'neg');
  $('q-bot').innerHTML=sn.paused?'<span class="bad">PAUSE</span>':sn.in_session?'<span class="ok">Jalan · sesi aktif</span>':'<span class="bad">Jalan · di luar sesi</span>';
@@ -124,11 +124,11 @@ async function state(){try{
  $('q-halt').textContent=sn.halted?'HALT rugi 2% kena':'Halt 2% belum kena · entry '+(sn.entries_today??s.entries_today)+'/8';
  $('q-why').textContent=s.position?'Posisi terbuka, menunggu SL/TP':(sn.main_reason||'Menunggu sinyal');
  $('position').textContent=s.position?s.position.side.toUpperCase()+' @ '+fmt(s.position.entry)+' · SL '+fmt(s.position.sl)+' · TP '+fmt(s.position.tp)+' · risk 0,5% equity':'Tidak ada — menunggu sinyal';
- if(sn.trend)$('indicators').textContent=sn.trend.toUpperCase()+' · RSI '+sn.rsi+' · ATR '+sn.atr;
+ if(sn.trend)$('indicators').textContent=sn.trend.toUpperCase()+' · RSI '+sn.rsi+' · ATR '+sn.atr+(sn.source?' · '+sn.source:'');
  if(!liveOk&&sn.price)$('price').textContent='$'+fmt(sn.price);
  if(sn.reasons)$('checklist').innerHTML=sn.reasons.map(r=>'<li><span class="dot '+(r.ok?'y':'n')+'">'+(r.ok?'✓':'!')+'</span><span class="'+(r.ok?'':'bad')+'">'+r.label+'</span></li>').join('');
  if(s.trades&&s.trades.length)$('trades').innerHTML='<table><tr><th>Waktu</th><th>Side</th><th>Entry</th><th>Exit</th><th>Alasan</th><th>P/L</th></tr>'+
-  s.trades.slice().reverse().map(t=>'<tr><td>'+new Date(t.closed).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'})+'</td><td>'+t.side+'</td><td>'+fmt(t.entry)+'</td><td>'+fmt(t.exit)+'</td><td>'+t.reason+'</td><td class="'+(t.pnl>=0?'pos':'neg')+'">'+(t.pnl>=0?'+':'')+'$'+fmt(t.pnl)+'</td></tr>').join('')+'</table>';
+  s.trades.slice().reverse().map(t=>'<tr><td>'+new Date(t.closed).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'})+'</td><td>'+t.side+'</td><td>'+fmt(t.entry)+'</td><td>'+fmt(t.exit)+'</td><td>'+t.reason+'</td><td class="'+(t.pnl>=0?'pos':'neg')+'">'+(t.pnl>=0?'+':'')+'Rp'+fmt(t.pnl,0)+'</td></tr>').join('')+'</table>';
  renderStatus();
 }catch(e){$('q-bot').innerHTML='<span class="bad">State gagal dimuat</span>'}}
 async function exness(){try{

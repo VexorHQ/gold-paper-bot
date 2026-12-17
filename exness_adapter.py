@@ -25,6 +25,7 @@ SYMBOL = os.environ.get("MT5_SYMBOL", "XAUUSDm")
 SESSION = os.path.join(HERE, ".exness-session.json")
 STATE = os.path.join(HERE, "state.json")
 EXNESS_STATUS = os.path.join(HERE, "exness.json")
+MARKET = os.path.join(HERE, "market.json")
 RISK_PCT = 0.005
 
 
@@ -95,10 +96,10 @@ def info(c):
     return out
 
 
-def lots_for(c, equity, dist):
-    """XAUUSDm: 1 lot = 100 oz, $1 move = $100/lot (verify via symbol)."""
+def lots_for(c, equity, dist, fx=16700.0):
+    """Equity IDR; XAUUSDm 1 lot=100oz, $1 move=$100/lot=fx*100 IDR."""
     budget = equity * RISK_PCT
-    raw = budget / (dist * 100.0)
+    raw = budget / (dist * 100.0 * fx)
     lots = int(raw / 0.01) * 0.01
     if lots < 0.01:
         return 0.0, budget
@@ -140,6 +141,24 @@ def write_status(c, result):
     return status
 
 
+def feed(c):
+    """Latest Exness data -> market.json (bot signal source) + status."""
+    c.get_symbols(); c.subscribe_by_name(SYMBOL); time.sleep(2)
+    def conv(cs): return [[int(x.time), x.open, x.high, x.low, x.close] for x in cs]
+    m1 = conv(c.get_candles(SYMBOL, "M1", 300))
+    m5 = conv(c.get_candles(SYMBOL, "M5", 288))
+    acc = c.get_account_summary()
+    data = {"ts": int(time.time()), "source": "Exness XAUUSDm",
+            "price": m1[-1][4] if m1 else None, "candles_1m": m1,
+            "candles_5m": m5, "balance": acc.account.balance,
+            "equity": acc.equity, "currency": acc.account.currency}
+    tmp = MARKET + ".tmp"
+    with open(tmp, "w") as f: json.dump(data, f)
+    os.replace(tmp, MARKET)
+    return {"mode": "feed", "price": data["price"],
+            "balance": data["balance"], "bars_1m": len(m1)}
+
+
 def sync(c):
     if os.environ.get("EXNESS_LIVE_ORDERS") != "1":
         return {"mode": "sync-blocked", "reason": "EXNESS_LIVE_ORDERS != 1"}
@@ -151,9 +170,9 @@ def sync(c):
     events = []
     if paper and not real:
         dist = paper["risk_dist"]
-        lots, budget = lots_for(c, st["equity"], dist)
+        lots, budget = lots_for(c, st["equity"], dist, st.get("fx_usdidr", 16700.0))
         if lots <= 0:
-            events.append(f"skip min-lot: risk budget ${budget:.2f} too small")
+            events.append(f"skip min-lot: budget risk Rp{budget:,.0f} < lot minimum 0,01")
         else:
             tag = f"GS-{int(paper['opened'])}"
             fn = c.buy if paper["side"] == "long" else c.sell
@@ -190,7 +209,19 @@ def main():
         c.init_trading()
     except Exception as e:
         print("init_trading:", e)
-    if mode == "sync":
+    if mode == "all":
+        import subprocess
+        f = feed(c)
+        bot = subprocess.run([sys.executable, os.path.join(HERE, "bot.py")],
+                             capture_output=True, text=True, timeout=60)
+        result = sync(c)
+        result["feed"] = f; result["bot"] = bot.stdout.strip()[-300:]
+        result["status"] = write_status(c, result)
+        print(json.dumps(result, default=str))
+    elif mode == "feed":
+        result = feed(c); write_status(c, {"mode": "feed", "events": ["data Exness terbaru"]})
+        print(json.dumps(result, default=str))
+    elif mode == "sync":
         result = sync(c)
         result["status"] = write_status(c, result)
         print(json.dumps(result, default=str))
