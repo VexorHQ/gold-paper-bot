@@ -253,7 +253,7 @@ tbody tr{transition:background .2s}
 <button class="btn stop" id="btn-stop" type="button">■ STOP BOT</button>
 </div>
 <div class="card lotcard" style="margin:0 0 12px"><b>Setting lot</b>
-<div class="sub" style="margin:4px 0 10px">Lot dipakai entry berikutnya (0,01–0,10). Margin ±Rp676 ribu per 0,01 lot. Lot besar = profit/rugi per gerakan jauh lebih besar.</div>
+<div class="sub" style="margin:4px 0 10px">Lot dipakai entry berikutnya (0,01–0,10). <span id="lot-margin-note">Margin per 0,01 lot mengikuti harga MT5.</span> Lot besar = profit/rugi per gerakan jauh lebih besar.</div>
 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
 <button class="btn start lot-preset" data-lot="0.01" type="button" style="flex:0 1 76px;min-height:48px">0,01</button>
 <button class="btn start lot-preset" data-lot="0.02" type="button" style="flex:0 1 76px;min-height:48px">0,02</button>
@@ -295,7 +295,7 @@ tbody tr{transition:background .2s}
 </div></div>
 </div>
 
-<p class="warn">DEMO EXNESS MT5, bukan uang nyata dan bukan bukti profit. Semua angka akun, harga bid/ask, posisi, dan riwayat deal di halaman ini dibaca langsung dari akun MT5 Exness — tidak dihitung ulang dari paper. Modal bot mengikuti saldo demo terbaru (Rp5.000.000), target risk 0,5% = Rp25.000/trade; atas perintah Junes batas risk diabaikan untuk demo — entry selalu diizinkan minimal lot 0,01 walau melebihi budget. Mode agresif demo atas perintah Junes: bebas buka posisi, posisi dibuka saat START searah voting semua indikator (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI, Williams %R, ROC, Ichimoku, Donchian, VWAP, SAR, ATR, tren M5), arah dianalisis dulu dari voting indikator, lalu posisi langsung dibuka setiap kali flat selama START. Anti-chase dicabut; tanpa gate vote minimum, RSI, sesi, cooldown, kuota entry, atau halt entry. SL/TP TETAP: SL 2×ATR, TP RR 1,5, tanpa martingale/grid. Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
+<p class="warn">DEMO EXNESS MT5, bukan uang nyata dan bukan bukti profit. Semua angka akun, harga bid/ask, posisi, dan riwayat deal di halaman ini dibaca langsung dari akun MT5 Exness — tidak dihitung ulang dari paper. Modal bot mengikuti saldo demo MT5 terbaru; atas perintah Junes batas risk diabaikan untuk demo — entry diizinkan sesuai lot yang diatur di web. Mode agresif demo atas perintah Junes: bebas buka posisi, posisi dibuka saat START searah voting semua indikator (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI, Williams %R, ROC, Ichimoku, Donchian, VWAP, SAR, ATR, tren M5), arah dianalisis dulu dari voting indikator, lalu posisi langsung dibuka setiap kali flat selama START. Anti-chase dicabut; tanpa gate vote minimum, RSI, sesi, cooldown, kuota entry, atau halt entry. SL/TP TETAP: SL 2×ATR, TP RR 1,5, tanpa martingale/grid. Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
 </section>
 
 <section class="page" data-page="statistik" aria-label="Statistik">
@@ -374,12 +374,12 @@ tbody tr{transition:background .2s}
 </nav>
 <script>
 const $=id=>document.getElementById(id);
-const fmt=(n,d=2)=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
-let lastBid=null,lastAsk=null,stateAt=0,lastState=null,lastEx=null,lastSeq=0,lastMqttAt=0,lastDashAt=0,prevShownBid=null,tickSeq=0,tickAt=0,tickCount=0,tickSession=null,lastTickRecv=0;
+const fmt=(n,d=2)=>n==null||!isFinite(Number(n))?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+let lastBid=null,lastAsk=null,lastTick=null,lastHistStats=null,stateAt=0,lastState=null,lastEx=null,lastSeq=0,lastMqttAt=0,lastDashAt=0,prevShownBid=null,tickSeq=0,tickAt=0,tickCount=0,tickSession=null,lastTickRecv=0;
 let histDeals=[],histPage=0,histFilter='all';const HIST_PER=10;const tickHist=[];
 function drawSpark(){const c=$('spark');if(!c||tickHist.length<2)return;const dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;if(!w)return;c.width=w*dpr;c.height=h*dpr;const x=c.getContext('2d');x.scale(dpr,dpr);const lo=Math.min(...tickHist),hi=Math.max(...tickHist),rg=(hi-lo)||1;const up=tickHist[tickHist.length-1]>=tickHist[0];x.beginPath();tickHist.forEach((v,i)=>{const px=i/(tickHist.length-1)*w,py=h-4-((v-lo)/rg)*(h-10);i?x.lineTo(px,py):x.moveTo(px,py)});x.strokeStyle=up?'#32d583':'#ff5c5c';x.lineWidth=2;x.lineJoin='round';x.stroke();x.lineTo(w,h);x.lineTo(0,h);x.closePath();x.fillStyle=up?'rgba(50,213,131,.12)':'rgba(255,92,92,.12)';x.fill();}
 function histTime(t){return t?new Date(t*1000).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Jakarta'}):'—';}
-const fmtRp=n=>n==null?'—':Number(n).toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2});
+const fmtRp=n=>n==null||!isFinite(Number(n))?'—':Number(n).toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2});
 function histFiltered(){return histDeals.filter(d=>{const net=d.net_profit??d.profit??0;const type=d.type||(d.action==='BUY'?'SELL':'BUY');return histFilter==='all'||(histFilter==='win'&&net>0)||(histFilter==='loss'&&net<0)||histFilter===type;});}
 function renderHistory(){const shown=histFiltered();const total=shown.length,pages=Math.max(1,Math.ceil(total/HIST_PER));histPage=Math.min(Math.max(0,histPage),pages-1);const rows=shown.slice(histPage*HIST_PER,histPage*HIST_PER+HIST_PER);$('hist-page').textContent=total?('Halaman '+(histPage+1)+'/'+pages+' · '+total+' posisi closed'):'—';$('hist-prev').disabled=histPage<=0;$('hist-next').disabled=histPage>=pages-1;if(!total){$('trades').textContent=histDeals.length?'Tidak ada posisi yang cocok dengan filter ini.':'Belum ada posisi closed di MT5.';return;}const netAll=shown.reduce((a,d)=>a+(d.net_profit??d.profit??0),0);$('trades').innerHTML='<table><tr><th>Tutup (WIB)</th><th>Posisi</th><th>Buka → Tutup</th><th>Vol</th><th>Profit/Loss bersih</th></tr>'+rows.map(d=>{const type=d.type||(d.action==='BUY'?'SELL':'BUY');const net=d.net_profit??d.profit;return '<tr><td>'+histTime(d.time)+'<br><span class="sub">buka '+histTime(d.open_time)+'</span></td><td class="'+(type==='BUY'?'pos':'neg')+'">'+esc(type)+'<br><span class="sub">#'+esc(d.position_id||d.deal)+'</span></td><td>'+fmt(d.open_price,3)+' → '+fmt(d.price,3)+'<br><span class="sub">SL '+fmt(d.sl,2)+' · TP '+fmt(d.tp,2)+(d.close_deals>1?' · ditutup '+d.close_deals+' tahap, digabung':'')+(d.partial?' · tutup sebagian':'')+'</span></td><td>'+fmt(d.volume,2)+'</td><td class="'+(net>=0?'pos':'neg')+'">'+(net>=0?'+':'−')+'Rp'+fmtRp(Math.abs(net))+'</td></tr>';}).join('')+'</table><div class="sub" style="margin-top:6px">Satu baris = satu posisi. Posisi yang ditutup bertahap digabung, jadi profit/loss adalah jumlah bersih posisi itu — sama seperti riwayat posisi MT5, bukan per potongan deal. Total posisi tampil: <b class="'+(netAll>=0?'pos':'neg')+'">'+(netAll>=0?'+':'−')+'Rp'+fmtRp(Math.abs(netAll))+'</b>. Jam di sini WIB; aplikasi MT5 menampilkan jam server.</div>';}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -387,19 +387,23 @@ setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('id-ID',{t
 
 function signedRp(n){return (n>=0?'+':'−')+'Rp'+fmtRp(Math.abs(n));}
 function renderStats(){
- const ds=histDeals;if(!ds.length)return;
+ const ds=histDeals;if(!ds.length&&!lastHistStats)return;
  const net=d=>d.net_profit??d.profit??0;
  const wins=ds.filter(d=>net(d)>0),losses=ds.filter(d=>net(d)<0);
  const gw=wins.reduce((a,d)=>a+net(d),0),gl=Math.abs(losses.reduce((a,d)=>a+net(d),0));
- $('st-winrate').textContent=Math.round(wins.length/ds.length*100)+'% ('+wins.length+'/'+ds.length+')';
+ // Adapter sends at most the last 100 rows for the table, but history_stats
+ // covers ALL closed positions: headline numbers must come from there.
+ const hs=lastHistStats,allCount=hs&&hs.count!=null?hs.count:ds.length;
+ const allWins=hs&&hs.wins!=null?hs.wins:wins.length;
+ $('st-winrate').textContent=allCount?Math.round(allWins/allCount*100)+'% ('+allWins+'/'+allCount+')':'—';
  $('st-pf').textContent=gl?(gw/gl).toFixed(2):(gw>0?'∞':'—');
- const tot=ds.reduce((a,d)=>a+net(d),0);
+ const tot=hs&&hs.total_profit!=null?hs.total_profit:ds.reduce((a,d)=>a+net(d),0);
  $('st-total').textContent=signedRp(tot);$('st-total').className='v '+(tot>=0?'pos':'neg');
- $('st-count').textContent=ds.length+' posisi';
+ $('st-count').textContent=allCount+' posisi';
  $('st-avgwin').textContent=wins.length?signedRp(gw/wins.length):'—';
  $('st-avgloss').textContent=losses.length?signedRp(-gl/losses.length):'—';
  let best=-Infinity,worst=Infinity;for(const d of ds){const n=net(d);if(n>best)best=n;if(n<worst)worst=n;}
- $('st-bestworst').innerHTML='<span class="pos">'+signedRp(best)+'</span><br><span class="neg">'+signedRp(worst)+'</span>';
+ $('st-bestworst').innerHTML='<span class="'+(best>=0?'pos':'neg')+'">'+signedRp(best)+'</span><br><span class="'+(worst>=0?'pos':'neg')+'">'+signedRp(worst)+'</span>';
  let streak=0;const firstNet=net(ds[0]);const first=firstNet>0?'WIN':firstNet<0?'LOSS':'BE';
  for(const d of ds){const n=net(d);if((n>0?'WIN':n<0?'LOSS':'BE')===first)streak++;else break;}
  $('st-streak').textContent=streak+'× '+first;
@@ -417,7 +421,14 @@ function renderVotes(ind){
  }
  if(ind.votes)$('votes').innerHTML=Object.entries(ind.votes).map(([k,v])=>'<span class="vote '+(v>0?'y':v<0?'n':'z')+'">'+esc(k)+' '+(v>0?'▲':v<0?'▼':'—')+'</span>').join('');
 }
-function renderPosProgress(cur,pos){
+function posDistances(cur,pos){
+ // Signed remaining distance: negative = price already passed that level.
+ if(!pos||cur==null)return['—','—'];
+ const dSL=pos.sl?(pos.type==='BUY'?cur-pos.sl:pos.sl-cur):null;
+ const dTP=pos.tp?(pos.type==='BUY'?pos.tp-cur:cur-pos.tp):null;
+ return[dSL==null?'—':fmt(dSL,3),dTP==null?'—':fmt(dTP,3)];
+}
+function renderPosProgress(cur,pos,profit){
  // Bar is always SL (left, 0%) -> TP (right, 100%), for BUY and SELL alike.
  // Mapping price through (cur-sl)/(tp-sl) keeps that true when sl>tp (SELL):
  // price rising toward SL moves the ball LEFT, price falling toward TP moves it RIGHT.
@@ -432,8 +443,11 @@ function renderPosProgress(cur,pos){
   const entryPct=Math.max(0,Math.min(100,(pos.price_open-pos.sl)/(pos.tp-pos.sl)*100));
   const mark=$('pos-entry-mark');mark.style.left=entryPct+'%';mark.style.display='block';
   // Ball left of the white entry tick = floating minus; right of it = plus.
-  const minus=pct<entryPct-0.05,plus=pct>entryPct+0.05;
-  $('pos-progress-lbl').textContent=Math.round(pct)+'% menuju TP · '+(minus?'minus (kiri entry)':plus?'plus (kanan entry)':'di entry');
+  // Minus/plus from actual floating profit when known (swap/commission can
+  // make profit minus even a hair right of entry); ball stays price-true.
+  const minus=profit!=null?profit<0:pct<entryPct-0.05;
+  const plus=profit!=null?profit>0:pct>entryPct+0.05;
+  $('pos-progress-lbl').textContent=Math.round(pct)+'% menuju TP · '+(minus?'minus':plus?'plus':'impas');
  }else{
   $('pos-entry-mark').style.display='none';
   $('pos-progress-lbl').textContent=Math.round(pct)+'% menuju TP';
@@ -452,18 +466,19 @@ function renderStatus(){
  if(lastEx&&lastEx.last_sync){const a=Math.max(0,Math.round((Date.now()-Date.parse(lastEx.last_sync))/1000));
   $('ex-sync').textContent=new Date(lastEx.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+a+' dtk';}
 }
-function applyTick(t){
+function applyTick(t,force){
  if(!t||t.bid==null||t.ask==null)return;
  if(t.session&&t.session!==tickSession){tickSession=t.session;tickSeq=0;} // daemon restarted: seq resets, accept again
- if(t.seq&&t.seq<=tickSeq&&!t.retained)return;
- if(t.recv_ms&&t.recv_ms<lastTickRecv)return; // retained/old tick never overwrites newer
+ if(!force&&t.seq&&t.seq<=tickSeq&&!t.retained)return;
+ if(!force&&t.recv_ms&&t.recv_ms<lastTickRecv)return; // retained/old tick never overwrites newer
  if(t.seq)tickSeq=Math.max(tickSeq,t.seq);
  if(t.recv_ms)lastTickRecv=Math.max(lastTickRecv,t.recv_ms);
- tickAt=t.recv_ms?Math.min(Date.now(),t.recv_ms):Date.now();tickCount++;
+ lastTick=t;
+ if(!force){tickAt=t.recv_ms?Math.min(Date.now(),t.recv_ms):Date.now();tickCount++;}
  lastBid=t.bid;lastAsk=t.ask;$('chip-bid').textContent=fmt(t.bid,3);$('chip-ask').textContent=fmt(t.ask,3);$('chip-spread').textContent=fmt(t.ask-t.bid,3);
  const el=$('price');el.textContent=fmt(t.bid,3);
  if(prevShownBid!=null&&t.bid!==prevShownBid)el.className='price '+(t.bid>prevShownBid?'up':'dn');
- prevShownBid=t.bid;el.classList.remove('tickpop');void el.offsetWidth;el.classList.add('tickpop');tickHist.push(t.bid);if(tickHist.length>120)tickHist.shift();drawSpark();
+ prevShownBid=t.bid;if(!force){el.classList.remove('tickpop');void el.offsetWidth;el.classList.add('tickpop');tickHist.push(t.bid);if(tickHist.length>120)tickHist.shift();drawSpark();}
  // Floating/equity from THIS MT5 tick + last MT5 account snapshot:
  // same formula MT5 uses (entry, lot, contract 100, fx snapshot).
  const x=lastEx,poss=(x&&x.positions_detail)||[],pos=poss[0];
@@ -475,14 +490,17 @@ function applyTick(t){
   const firstDelta=(pos.type==='BUY'?1:-1)*(cur-pos.price_current)*pos.volume*(pos.contract_size||100)*x.fx_usdidr_mt5;
   const firstProfit=pos.profit+firstDelta;
   const equity=(x.equity!=null?x.equity:x.balance+(x.credit||0)+(x.profit||0))+delta;
-  $('pos-now').textContent=fmt(cur,3);renderPosProgress(cur,pos);
+  $('pos-now').textContent=fmt(cur,3);renderPosProgress(cur,pos,firstProfit);
   $('pos-float').textContent=(firstProfit>=0?'+':'−')+'Rp'+fmtRp(Math.abs(firstProfit));
   $('pos-float').className='v '+(firstProfit>=0?'pos':'neg');
-  $('pos-dist').textContent=(pos.sl?fmt(Math.abs(cur-pos.sl),3):'—')+' / '+(pos.tp?fmt(Math.abs(pos.tp-cur),3):'—');
+  const dd2=posDistances(cur,pos);$('pos-dist').textContent=dd2[0]+' / '+dd2[1];
   $('equity').textContent='Rp'+fmtRp(equity);$('equity').className='v '+(profit>=0?'pos':'neg');
   $('daypnl').textContent=signedRp(profit);$('daypnl').className='v '+(profit>=0?'pos':'neg');
   $('ex-balance').textContent=fmt(x.balance,2)+' / '+fmt(equity,2)+' '+(x.currency||'');
-  if(x.margin!=null)$('ex-margin').textContent=fmt(x.margin,2)+' / '+fmt(equity-x.margin,2)+' '+(x.currency||'');
+  if($('acc-balance'))$('acc-balance').textContent=fmt(x.balance,2)+' / '+fmt(equity,2)+' '+(x.currency||'');
+  if(x.margin!=null){$('ex-margin').textContent=fmt(x.margin,2)+' / '+fmt(equity-x.margin,2)+' '+(x.currency||'');
+   if(x.margin>0){const ml=equity/x.margin*100;$('st-margin').textContent=fmt(ml,1)+'%';const mb=$('st-margin-bar');mb.querySelector('i').style.width=Math.min(100,ml/3)+'%';mb.className='bar'+(ml<150?' red':'');}}
+  const ddp=(equity-5000000)/5000000*100;$('st-dd').textContent=(ddp>=0?'+':'')+ddp.toFixed(2)+'%';$('st-dd').className='v '+(ddp>=0?'pos':'neg');
  }
  renderStatus();
 }
@@ -533,7 +551,7 @@ function renderExness(x){try{
   $('pos-lot').textContent=fmt(pos.volume,2)+' lot · '+pos.symbol;
   $('pos-float').textContent=signedRp(pos.profit);
   $('pos-float').className='v '+(pos.profit>=0?'pos':'neg');
-  $('pos-dist').textContent=(pos.sl?fmt(Math.abs(pos.price_current-pos.sl),3):'—')+' / '+(pos.tp?fmt(Math.abs(pos.tp-pos.price_current),3):'—');
+  const dd3=posDistances(pos.price_current,pos);$('pos-dist').textContent=dd3[0]+' / '+dd3[1];
   const opened=pos.time_open?new Date(pos.time_open*1000):null;
   $('pos-opened').textContent=opened?(opened.toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · '+Math.max(0,Math.floor((Date.now()-opened)/60000))+' mnt'):'—';
  }else{
@@ -542,11 +560,16 @@ function renderExness(x){try{
   ['pos-entry','pos-now','pos-sl','pos-tp','pos-lot','pos-float','pos-dist','pos-opened'].forEach(id=>$(id).textContent='—');
  }
  const newDeals=(x.deals||[]).slice().sort((a,b)=>(b.time||0)-(a.time||0));
- const histKey=newDeals.length+':'+(newDeals[0]?newDeals[0].position_id+':'+newDeals[0].net_profit:'');
+ lastHistStats=x.history_stats||null;
+ const histKey=newDeals.map(d=>d.position_id+':'+d.time+':'+(d.net_profit??d.profit)).join('|')+'#'+(lastHistStats?lastHistStats.count+':'+lastHistStats.total_profit:'');
  if(histKey!==renderExness._histKey){renderExness._histKey=histKey;histDeals=newDeals;renderHistory();renderStats();}
  if(x.margin_level!=null&&x.positions>0){$('st-margin').textContent=fmt(x.margin_level,1)+'%';const mb=$('st-margin-bar');mb.querySelector('i').style.width=Math.min(100,x.margin_level/3)+'%';mb.className='bar'+(x.margin_level<150?' red':'');}
+ else{$('st-margin').textContent='—';const mb=$('st-margin-bar');mb.querySelector('i').style.width='0%';mb.className='bar';}
+ if(x.fx_usdidr_mt5&&x.leverage&&lastBid&&$('lot-margin-note'))$('lot-margin-note').textContent='Margin ±Rp'+fmtRp(lastBid*100*0.01*x.fx_usdidr_mt5/x.leverage)+' per 0,01 lot (harga MT5 sekarang).';
  if(x.equity!=null){const dd=(x.equity-5000000)/5000000*100;$('st-dd').textContent=(dd>=0?'+':'')+dd.toFixed(2)+'%';$('st-dd').className='v '+(dd>=0?'pos':'neg');}
- if(pos)renderPosProgress(pos.price_current,pos);
+ if(pos)renderPosProgress(pos.price_current,pos,pos.profit);else renderPosProgress(null,null);
+ // Snapshot sync must never rewind numbers behind a newer live tick:
+ if(lastTick&&tickAt&&syncMs&&tickAt>syncMs)applyTick(lastTick,true);
  $('ex-event').textContent=(x.events&&x.events.length)?x.events.join(' · '):'';
  renderStatus();
 }catch(e){$('ex-status').innerHTML='<span class="bad">Status Exness belum tersedia</span>'}}

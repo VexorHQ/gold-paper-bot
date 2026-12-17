@@ -287,11 +287,17 @@ def write_status(c, result):
             except Exception:
                 leverage = 0
         fx = None
-        for pos in positions:  # server-derived FX first (exact MT5)
+        # Server-derived FX: pick the position with the largest price move.
+        # Profit includes swap/commission, so deriving FX from a tiny move
+        # (diff ~0.01) badly distorts the rate used for tick deltas/margin.
+        best = None
+        for pos in positions:
             diff = (pos.price_current - pos.price_open) * (1 if pos.type == "BUY" else -1)
-            if abs(diff) > 0.01 and pos.profit:
-                fx = abs(pos.profit / (diff * pos.volume * pos.contract_size))
-                break
+            weight = abs(diff * pos.volume * pos.contract_size)
+            if abs(diff) > 0.05 and pos.profit and (best is None or weight > best[0]):
+                best = (weight, abs(pos.profit / (diff * pos.volume * pos.contract_size)))
+        if best:
+            fx = best[1]
         if not fx:
             try:
                 fx = float(json.load(open(STATE)).get("fx_usdidr") or 0) or None
