@@ -108,20 +108,107 @@ def lots_for(c, equity, dist, fx=16700.0):
     return round(max(lots, 0.01), 2), budget
 
 
-def write_status(c, result):
-    """Publish-safe demo status for dashboard. Never credentials/tokens."""
+def capture_tick(c, wait=3.0):
+    """Latest MT5 tick (bid/ask) for SYMBOL, straight from Exness."""
+    ticks = []
+    def on_tick(t):
+        if getattr(t, "symbol", "") == SYMBOL:
+            ticks.append(t)
     try:
+        c.get_symbols(); c.subscribe_by_name(SYMBOL)
+        c.on_tick(on_tick); c.start_tick_listener()
+        deadline = time.time() + wait
+        while time.time() < deadline and not ticks:
+            time.sleep(0.1)
+    except Exception:
+        pass
+    finally:
+        try: c.stop_tick_listener()
+        except Exception: pass
+    if not ticks:
+        return None
+    t = ticks[-1]
+    return {"bid": t.bid, "ask": t.ask, "last": t.last,
+            "spread": round(t.ask - t.bid, 3), "timestamp": t.timestamp}
+
+
+def position_detail(p):
+    return {"ticket": p.ticket, "symbol": p.symbol, "type": p.type,
+            "volume": p.volume, "price_open": p.price_open,
+            "price_current": p.price_current, "sl": p.sl, "tp": p.tp,
+            "profit": p.profit, "margin": getattr(p, "margin", 0.0),
+            "time_open": p.time_open, "comment": p.comment}
+
+
+def write_status(c, result):
+    """Publish-safe MT5 account truth for dashboard. Never credentials.
+    Every number here is read from the Exness MT5 account itself —
+    the dashboard must not recompute equity/floating from paper state."""
+    try:
+        tick = capture_tick(c)
         acc = c.get_account_summary()
         positions = c.get_positions()
+        # mt5direct mis-parses leverage (offset 93 -> 2000000000) and so
+        # reports margin 0 / free_margin = equity, which disagrees with
+        # MT5. Real leverage sits at raw offset 111 (verified: 100).
+        # Margin = notional x USDIDR / leverage, with USDIDR derived
+        # from the server's own position profit per $1 move.
+        leverage = acc.account.leverage
+        if not leverage or leverage > 10000:
+            try:
+                import struct
+                leverage = struct.unpack_from("<I", acc.account.raw.payload, 111)[0]
+            except Exception:
+                leverage = 0
+        fx = None
+        try:
+            fx = float(json.load(open(STATE)).get("fx_usdidr") or 0) or None
+        except Exception:
+            fx = None
+        for pos in ([] if fx else positions):
+            diff = (pos.price_current - pos.price_open) * (1 if pos.type == "BUY" else -1)
+            if abs(diff) > 0.01 and pos.profit:
+                fx = abs(pos.profit / (diff * pos.volume * pos.contract_size))
+                break
+        margin = 0.0
+        if leverage and fx:
+            margin = sum(pos.volume * pos.contract_size * pos.price_current
+                         * fx / leverage for pos in positions)
+        free_margin = acc.equity - margin
+        margin_level = (acc.equity / margin * 100) if margin > 0 else 0.0
+        deals = []
+        try:
+            hist = c.get_history()
+            raw_deals = hist[0] if isinstance(hist, tuple) else hist
+            for d in raw_deals:
+                if getattr(d, "entry", "") == "OUT":
+                    deals.append({"deal": d.deal, "symbol": d.symbol,
+                                  "time": d.time, "action": d.action,
+                                  "price": d.price, "volume": d.volume,
+                                  "profit": d.profit, "sl": d.sl, "tp": d.tp,
+                                  "position_id": d.position_id,
+                                  "comment": d.comment})
+            deals = sorted(deals, key=lambda x: x["time"])[-20:]
+        except Exception:
+            deals = []
         status = {
             "connected": True,
             "server": SERVER,
             "symbol": SYMBOL,
             "balance": acc.account.balance,
+            "credit": acc.account.credit,
             "equity": acc.equity,
-            "free_margin": acc.free_margin,
+            "profit": acc.profit,
+            "margin": round(margin, 2),
+            "free_margin": round(free_margin, 2),
+            "margin_level": round(margin_level, 2),
+            "leverage": leverage,
+            "fx_usdidr_mt5": round(fx, 2) if fx else None,
             "currency": acc.account.currency,
             "positions": len(positions),
+            "positions_detail": [position_detail(p) for p in positions],
+            "deals": deals,
+            "tick": tick,
             "last_sync": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "mode": result.get("mode"),
             "events": result.get("events", []),
@@ -167,34 +254,38 @@ def sync(c):
     with open(STATE) as f:
         st = json.load(f)
     paper = st.get("position")
-    real = [p for p in c.get_positions()
-            if SYMBOL in str(getattr(p, "symbol", "")) or SYMBOL in str(p)]
+    real = [p for p in c.get_positions() if getattr(p, "symbol", "") == SYMBOL]
+    gs = [p for p in real if str(getattr(p, "comment", "")).startswith("GS-")]
+    tag = f"GS-{int(paper['opened'])}" if paper else None
+    matching = [p for p in gs if p.comment == tag]
+    stale = [p for p in gs if p.comment != tag]
     events = []
-    if paper and not real:
+    # A leftover GS position from an earlier paper trade is NOT "in sync":
+    # close it, otherwise the current paper position never mirrors and the
+    # dashboard (paper) disagrees with MT5. Manual (non-GS) positions are
+    # left untouched.
+    for p in stale:
+        res = c.close_position(SYMBOL, p.ticket, pos_type=p.type or "BUY")
+        events.append(f"closed stale demo ticket {p.ticket} ({p.comment}): {res}")
+    if paper and not matching:
         dist = paper["risk_dist"]
         lots, budget = lots_for(c, st["equity"], dist, st.get("fx_usdidr", 16700.0))
-        tag = f"GS-{int(paper['opened'])}"
         fn = c.buy if paper["side"] == "long" else c.sell
         res = fn(SYMBOL, lots, sl=round(paper["sl"], 2),
                  tp=round(paper["tp"], 2), comment=tag)
         events.append(f"opened demo {paper['side']} {lots} lot sl {paper['sl']:.2f} tp {paper['tp']:.2f} (risk cap ignored per Junes, budget Rp{budget:,.0f}): {res}")
-    elif paper and real:
-        p = real[0]
-        if paper.get("be"):
+    elif paper and matching:
+        p = matching[0]
+        if abs((p.sl or 0) - round(paper["sl"], 2)) > 0.005 or abs((p.tp or 0) - round(paper["tp"], 2)) > 0.005:
             try:
                 c.modify_sl_tp(SYMBOL, p.ticket, sl=round(paper["sl"], 2),
                                tp=round(paper["tp"], 2))
-                events.append("breakeven SL synced")
+                events.append("SL/TP synced to MT5")
             except Exception as e:
-                events.append(f"be sync failed: {e}")
+                events.append(f"sl/tp sync failed: {e}")
         else:
             events.append("demo position already open, in sync")
-    elif not paper and real:
-        for p in real:
-            res = c.close_position(SYMBOL, p.ticket,
-                                   pos_type=getattr(p, "type", "BUY") or "BUY")
-            events.append(f"closed demo ticket {p.ticket}: {res}")
-    else:
+    elif not paper and not gs:
         events.append("flat both sides")
     return {"mode": "sync-live-demo", "events": events,
             "paper_position": paper["side"] if paper else None,

@@ -1,1 +1,1 @@
-{"connected": false, "server": "Exness-MT5Trial7", "symbol": "XAUUSDm", "last_sync": "2026-12-17T09:21:23Z", "mode": "sync-live-demo", "events": ["demo position already open, in sync"], "error": "'NoneType' object has no attribute 'account'"}
+{"connected": false, "server": "Exness-MT5Trial7", "symbol": "XAUUSDm", "last_sync": "2026-12-17T09:22:00Z", "mode": "sync-live-demo", "events": ["demo position already open, in sync"], "error": "'NoneType' object has no attribute 'account'"}

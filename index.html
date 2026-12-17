@@ -1,6 +1,6 @@
 <!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Gold Scalper — Paper + Demo Exness XAUUSD</title>
+<title>Gold Scalper — Demo Exness MT5 XAUUSD</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#0b0e13;color:#f2f4f7;font-variant-numeric:tabular-nums}
 .layout{display:flex;min-height:100vh}
@@ -39,10 +39,10 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <a class="on" href="#"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 4"/></svg>Dashboard</a>
 <a href="#status"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Status bot</a>
 <a href="#riwayat"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Riwayat</a>
-</nav><p class="sub" style="margin-top:20px">PAPER + DEMO EXNESS<br>XAUUSD · tanpa uang nyata</p></aside>
+</nav><p class="sub" style="margin-top:20px">DEMO EXNESS MT5<br>XAUUSDm · data persis MT5</p></aside>
 <main>
-<div class="top"><h1>Gold Scalper <span class="badge">PAPER + DEMO EXNESS</span></h1><div class="sub" id="clock">— WIB</div></div>
-<div class="sub">Bot scalping XAUUSD · semua data realtime · mode agresif demo · bebas buka posisi · semua indikator · SL/TP tetap</div>
+<div class="top"><h1>Gold Scalper <span class="badge">DEMO EXNESS MT5</span></h1><div class="sub" id="clock">— WIB</div></div>
+<div class="sub">Bot scalping XAUUSD · semua data persis MT5 Exness · mode agresif demo · bebas buka posisi · semua indikator · SL/TP tetap</div>
 
 <div class="controls">
 <button class="btn start" id="btn-start" type="button">▶ START BOT</button>
@@ -57,20 +57,20 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 </div>
 
 <div class="price" id="price">—</div>
-<div class="sub" id="updated">Harga XAUUSD spot menghubungkan…</div>
+<div class="sub" id="updated">Harga XAUUSDm MT5 Exness menghubungkan…</div>
 
 
 <div class="grid">
-<div class="card"><div class="k">Equity bot (basis demo Exness IDR)</div><div class="v" id="equity">—</div></div>
-<div class="card"><div class="k">P&amp;L hari ini</div><div class="v" id="daypnl">—</div></div>
-<div class="card"><div class="k">Posisi aktif — data terbuka</div><div class="v" id="position" style="font-size:17px">—</div>
+<div class="card"><div class="k">Equity MT5 Exness (IDR)</div><div class="v" id="equity">—</div></div>
+<div class="card"><div class="k">Floating P/L MT5</div><div class="v" id="daypnl">—</div></div>
+<div class="card"><div class="k">Posisi aktif MT5 — persis akun demo</div><div class="v" id="position" style="font-size:17px">—</div>
 <div class="grid" style="margin:10px 0 0;grid-template-columns:1fr 1fr">
 <div><div class="k">Entry</div><div class="v" id="pos-entry" style="font-size:16px">—</div></div>
-<div><div class="k">Harga sekarang (live)</div><div class="v" id="pos-now" style="font-size:16px">—</div></div>
+<div><div class="k">Harga sekarang MT5</div><div class="v" id="pos-now" style="font-size:16px">—</div></div>
 <div><div class="k">Stop Loss</div><div class="v neg" id="pos-sl" style="font-size:16px">—</div></div>
 <div><div class="k">Take Profit</div><div class="v pos" id="pos-tp" style="font-size:16px">—</div></div>
 <div><div class="k">Lot / simbol</div><div class="v" id="pos-lot" style="font-size:16px">—</div></div>
-<div><div class="k">Floating P/L (live)</div><div class="v" id="pos-float" style="font-size:16px">—</div></div>
+<div><div class="k">Profit posisi MT5</div><div class="v" id="pos-float" style="font-size:16px">—</div></div>
 <div><div class="k">Jarak ke SL / TP</div><div class="v" id="pos-dist" style="font-size:16px">—</div></div>
 <div><div class="k">Dibuka / durasi</div><div class="v" id="pos-opened" style="font-size:16px">—</div></div>
 </div></div>
@@ -80,17 +80,17 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <div class="card" id="exness" style="margin-bottom:12px"><b>Demo Exness MT5</b>
 <div class="grid" style="margin:10px 0 0">
 <div><div class="k">Status</div><div class="v" id="ex-status" style="font-size:16px">Memuat…</div></div>
-<div><div class="k">Saldo / equity demo</div><div class="v" id="ex-balance" style="font-size:16px">—</div></div>
-<div><div class="k">Posisi demo</div><div class="v" id="ex-positions" style="font-size:16px">—</div></div>
+<div><div class="k">Balance / equity MT5</div><div class="v" id="ex-balance" style="font-size:16px">—</div></div>
+<div><div class="k">Margin / free margin MT5</div><div class="v" id="ex-margin" style="font-size:16px">—</div></div>
 <div><div class="k">Sync terakhir</div><div class="v" id="ex-sync" style="font-size:16px">—</div></div>
 </div><div class="sub" id="ex-event" style="margin-top:8px"></div></div>
 
 <div class="card" id="status"><b>Status sinyal — checklist entry</b>
 <ul class="check" id="checklist"><li class="sub">Memuat status bot…</li></ul></div>
 
-<div class="card" id="riwayat" style="margin-top:12px"><b>Riwayat trade</b><div id="trades" class="sub" style="margin-top:8px">Belum ada trade.</div></div>
+<div class="card" id="riwayat" style="margin-top:12px"><b>Riwayat deal MT5 (closed)</b><div id="trades" class="sub" style="margin-top:8px">Belum ada trade.</div></div>
 
-<p class="warn">PAPER + DEMO EXNESS, bukan uang nyata dan bukan bukti profit. Posisi paper dimirror ke demo Exness; Modal bot mengikuti saldo demo terbaru (Rp5.000.000), target risk 0,5% = Rp25.000/trade; atas perintah Junes batas risk diabaikan untuk demo — entry selalu diizinkan minimal lot 0,01 walau melebihi budget. Mode agresif demo atas perintah Junes: bebas buka posisi, posisi dibuka saat START searah voting semua indikator (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI, Williams %R, ROC, Ichimoku, Donchian, VWAP, SAR, ATR, tren M5), tanpa pullback/sesi/cooldown. SL/TP TETAP: SL 1,5×ATR, TP RR 1,5. Halt katastrofe 10%/hari, maks 50 entry/hari, tanpa martingale/grid. Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
+<p class="warn">DEMO EXNESS MT5, bukan uang nyata dan bukan bukti profit. Semua angka akun, harga bid/ask, posisi, dan riwayat deal di halaman ini dibaca langsung dari akun MT5 Exness — tidak dihitung ulang dari paper. Modal bot mengikuti saldo demo terbaru (Rp5.000.000), target risk 0,5% = Rp25.000/trade; atas perintah Junes batas risk diabaikan untuk demo — entry selalu diizinkan minimal lot 0,01 walau melebihi budget. Mode agresif demo atas perintah Junes: bebas buka posisi, posisi dibuka saat START searah voting semua indikator (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI, Williams %R, ROC, Ichimoku, Donchian, VWAP, SAR, ATR, tren M5), tanpa pullback/sesi/cooldown. SL/TP TETAP: SL 1,5×ATR, TP RR 1,5. Halt katastrofe 10%/hari, maks 50 entry/hari, tanpa martingale/grid. Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -99,68 +99,22 @@ let liveOk=false,lastTick=null,tickCount=0,lastTickAt=0,activeSource=null,lastBi
 setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB';renderStatus()},1000);
 function renderStatus(){
  const ago=lastTickAt?Math.round((Date.now()-lastTickAt)/1000):null;
- $('updated').innerHTML='<span class="ok">●</span> Harga XAUUSD spot · '+(activeSource||'menghubungkan…')+
- (lastBid?' · bid '+fmt(lastBid)+' · ask '+fmt(lastAsk):'')+(ago!=null?' · tick terakhir '+ago+' dtk lalu (#'+tickCount+')':'');
+ $('updated').innerHTML='<span class="ok">●</span> Harga XAUUSDm persis MT5 Exness'+
+ (lastBid?' · bid '+fmt(lastBid,3)+' · ask '+fmt(lastAsk,3):' · menunggu sync MT5');
  if(stateAt){const sec=Math.max(0,Math.round((Date.now()-stateAt)/1000));
-  $('q-age').textContent='State bot umur '+sec+' dtk'+(sec>180?' — BASI, cek bot':' · sync Exness ±1 mnt, harga/equity live tiap dtk');
+  $('q-age').textContent='State bot umur '+sec+' dtk'+(sec>180?' — BASI, cek bot':' · angka akun/posisi persis MT5 saat sync terakhir');
   $('q-age').className='sub '+(sec>180?'bad':'');}
 }
-function applyTick(source,p,bid,ask){
- if(!p||isNaN(p))return;
- if(activeSource&&source!==activeSource&&Date.now()-lastTickAt<20000)return;
- activeSource=source;liveOk=true;tickCount++;lastTickAt=Date.now();
- if(bid)lastBid=bid;if(ask)lastAsk=ask;
- const el=$('price');el.textContent='$'+fmt(p);
- el.style.color=lastTick==null?'':p>lastTick?'#3fb950':p<lastTick?'#f85149':'';
- el.style.transition='color .3s';lastTick=p;liveEquity(p);renderStatus();
-}
-function liveEquity(p){
- if(!lastState)return;const s=lastState,sn=s.snapshot||{};
- let floating=sn.floating||0;
- if(s.position){const d=s.position.side==='long'?1:-1,fx=s.fx_usdidr||sn.fx_usdidr||16700,sp=sn.spread??0.30;
-  floating=((p-s.position.entry)*d-sp)*(s.position.units||1)*fx;
-  $('position').innerHTML='<span class="'+(s.position.side==='long'?'pos':'neg')+'">'+s.position.side.toUpperCase()+'</span> XAUUSDm';
-  $('pos-entry').textContent=fmt(s.position.entry);$('pos-now').textContent=fmt(p);
-  $('pos-sl').textContent=fmt(s.position.sl);$('pos-tp').textContent=fmt(s.position.tp);
-  $('pos-lot').textContent='0,01 lot';
-  $('pos-float').textContent=(floating>=0?'+':'')+'Rp'+fmt(floating,0);
-  $('pos-float').className='v '+(floating>=0?'pos':'neg');
-  $('pos-dist').textContent=fmt(Math.abs(p-s.position.sl))+' / '+fmt(Math.abs(s.position.tp-p));
-  const opened=s.position.opened?new Date(s.position.opened*1000):null;
-  $('pos-opened').textContent=opened?(opened.toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit'})+' WIB · '+Math.max(0,Math.floor((Date.now()-opened)/60000))+' mnt'):'—';}
- const eq=s.equity+floating;
- $('equity').textContent='Rp'+fmt(eq,0);$('equity').className='v '+(eq>=(s.start_equity||0)?'pos':'neg');
- const dp=(eq-s.day_start_equity)/s.day_start_equity*100;
- $('daypnl').textContent=(dp>=0?'+':'')+fmt(dp)+'% equity';$('daypnl').className='v '+(dp>=0?'pos':'neg');
- if(lastEx&&s.position){const exEq=lastEx.balance+floating;
-  $('ex-balance').textContent=fmt(lastEx.balance,0)+' / '+fmt(exEq,0)+' '+(lastEx.currency||'')+' (equity live)';}
-}
-async function pollPrice(){try{
- const t=await(await fetch('https://biquote.io/api/XAUUSD')).json();
- if(t&&t.mid)applyTick('feed MT5',t.mid,t.bid,t.ask);
-}catch(e){}}
-pollPrice();setInterval(pollPrice,1000);
 async function state(){try{
  const s=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/main/state.json?t='+Date.now(),{cache:'no-store'})).json();renderState(s);
 }catch(e){}}
 function renderState(s){try{const sn=s.snapshot||{};lastState=s;
  stateAt=sn.time?Date.parse(sn.time):0;
- const eq=s.equity+(sn.floating||0);
- $('equity').textContent='Rp'+fmt(eq,0);$('equity').className='v '+(eq>=(s.start_equity||0)?'pos':'neg');
- const dp=sn.day_pnl_pct!=null?sn.day_pnl_pct:(eq-s.day_start_equity)/s.day_start_equity*100;
- $('daypnl').textContent=(dp>=0?'+':'')+fmt(dp)+'% equity';$('daypnl').className='v '+(dp>=0?'pos':'neg');
  $('q-bot').innerHTML=sn.paused?'<span class="bad">PAUSE</span>':'<span class="ok">Jalan · agresif demo</span>';
- $('q-pos').textContent=s.position?s.position.side.toUpperCase()+' @ '+fmt(s.position.entry):'Tidak ada posisi';
  $('q-halt').textContent=sn.halted?'HALT katastrofe 10% kena':'Halt 10% belum kena · entry '+(sn.entries_today??s.entries_today)+'/50';
  $('q-why').textContent=s.position?'Posisi terbuka, menunggu SL/TP':(sn.main_reason||'Menunggu sinyal');
- if(s.position&&sn.price)liveEquity(sn.price);
- else if(!s.position){$('position').textContent='Tidak ada posisi terbuka';
-  ['pos-entry','pos-now','pos-sl','pos-tp','pos-lot','pos-float','pos-dist','pos-opened'].forEach(id=>$(id).textContent='—');}
  if(sn.trend){const ind=sn.indicators||{};$('indicators').textContent=(ind.score!=null?'Vote '+(ind.score>0?'+':'')+ind.score+'/'+ind.total+' · ':'')+sn.trend.toUpperCase()+' · RSI '+sn.rsi+' · ATR '+sn.atr+(ind.macd_hist!=null?' · MACD '+ind.macd_hist+' · Stoch '+ind.stochastic+' · ADX '+ind.adx:'')+(sn.source?' · '+sn.source:'');}
- if(!liveOk&&sn.price)$('price').textContent='$'+fmt(sn.price);
  if(sn.reasons)$('checklist').innerHTML=sn.reasons.map(r=>'<li><span class="dot '+(r.ok?'y':'n')+'">'+(r.ok?'✓':'!')+'</span><span class="'+(r.ok?'':'bad')+'">'+r.label+'</span></li>').join('');
- if(s.trades&&s.trades.length)$('trades').innerHTML='<table><tr><th>Waktu</th><th>Side</th><th>Entry</th><th>Exit</th><th>Alasan</th><th>P/L</th></tr>'+
-  s.trades.slice().reverse().map(t=>'<tr><td>'+new Date(t.closed).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'})+'</td><td>'+t.side+'</td><td>'+fmt(t.entry)+'</td><td>'+fmt(t.exit)+'</td><td>'+t.reason+'</td><td class="'+(t.pnl>=0?'pos':'neg')+'">'+(t.pnl>=0?'+':'')+'Rp'+fmt(t.pnl,0)+'</td></tr>').join('')+'</table>';
  renderStatus();
 }catch(e){$('q-bot').innerHTML='<span class="bad">State gagal dimuat</span>'}}
 async function exness(){try{
@@ -169,11 +123,38 @@ async function exness(){try{
 function renderExness(x){try{lastEx=x;
  $('ex-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span> · '+x.server+' · '+x.symbol:'<span class="bad">Tidak terhubung</span> · '+x.server;
  const cur=x.currency||'';
- $('ex-balance').textContent=fmt(x.balance,0)+' / '+fmt(x.equity,0)+' '+cur;
- $('ex-positions').textContent=(x.positions??'—')+' posisi';
+ $('ex-balance').textContent=fmt(x.balance,2)+' / '+fmt(x.equity,2)+' '+cur;
+ $('ex-margin').textContent=fmt(x.margin,2)+' / '+fmt(x.free_margin,2)+' '+cur;
+ $('equity').textContent='Rp'+fmt(x.equity,2);$('equity').className='v '+((x.profit||0)>=0?'pos':'neg');
+ $('daypnl').textContent=((x.profit||0)>=0?'+':'')+'Rp'+fmt(x.profit||0,2);$('daypnl').className='v '+((x.profit||0)>=0?'pos':'neg');
+ if(x.tick){lastBid=x.tick.bid;lastAsk=x.tick.ask;
+  $('price').textContent=fmt(x.tick.bid,3);}
+ const pos=(x.positions_detail||[])[0];
+ if(pos){
+  $('q-pos').textContent=pos.type+' '+fmt(pos.volume,2)+' @ '+fmt(pos.price_open,3);
+  $('position').innerHTML='<span class="'+(pos.type==='BUY'?'pos':'neg')+'">'+pos.type+'</span> '+pos.symbol+' · #'+pos.ticket;
+  $('pos-entry').textContent=fmt(pos.price_open,3);
+  $('pos-now').textContent=fmt(pos.price_current,3);
+  $('pos-sl').textContent=pos.sl?fmt(pos.sl,3):'—';
+  $('pos-tp').textContent=pos.tp?fmt(pos.tp,3):'—';
+  $('pos-lot').textContent=fmt(pos.volume,2)+' lot · '+pos.symbol;
+  $('pos-float').textContent=(pos.profit>=0?'+':'')+'Rp'+fmt(pos.profit,2);
+  $('pos-float').className='v '+(pos.profit>=0?'pos':'neg');
+  $('pos-dist').textContent=(pos.sl?fmt(Math.abs(pos.price_current-pos.sl),3):'—')+' / '+(pos.tp?fmt(Math.abs(pos.tp-pos.price_current),3):'—');
+  const opened=pos.time_open?new Date(pos.time_open*1000):null;
+  $('pos-opened').textContent=opened?(opened.toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · '+Math.max(0,Math.floor((Date.now()-opened)/60000))+' mnt'):'—';
+ }else{
+  $('q-pos').textContent='Tidak ada posisi MT5';
+  $('position').textContent='Tidak ada posisi terbuka di MT5';
+  ['pos-entry','pos-now','pos-sl','pos-tp','pos-lot','pos-float','pos-dist','pos-opened'].forEach(id=>$(id).textContent='—');
+ }
+ if(x.deals&&x.deals.length)$('trades').innerHTML='<table><tr><th>Waktu</th><th>Deal</th><th>Harga</th><th>Volume</th><th>Profit MT5</th></tr>'+
+  x.deals.slice().reverse().map(d=>'<tr><td>'+new Date(d.time*1000).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Jakarta'})+'</td><td>'+d.action+' #'+d.deal+'</td><td>'+fmt(d.price,3)+'</td><td>'+fmt(d.volume,2)+'</td><td class="'+(d.profit>=0?'pos':'neg')+'">'+(d.profit>=0?'+':'')+'Rp'+fmt(d.profit,2)+'</td></tr>').join('')+'</table>';
+ else $('trades').textContent='Belum ada deal closed di MT5.';
  if(x.last_sync){const age=Math.max(0,Math.round((Date.now()-Date.parse(x.last_sync))/1000));
   $('ex-sync').textContent=new Date(x.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+age+' dtk';}
  $('ex-event').textContent=(x.events&&x.events.length)?x.events.join(' · '):'';
+ renderStatus();
 }catch(e){$('ex-status').innerHTML='<span class="bad">Status Exness belum tersedia</span>'}}
 let botEnabled=true;
 localStorage.removeItem('gs_github_token');
@@ -206,7 +187,6 @@ $('btn-stop').onclick=()=>setBot(false);
 async function fresh(){try{
  const d=await(await fetch('https://api.github.com/repos/VexorHQ/gold-paper-bot/contents/dashboard.json?ref=main',{cache:'no-store',headers:{'Accept':'application/vnd.github.raw+json'}})).json();
  if(d.state)renderState(d.state); if(d.exness)renderExness(d.exness);
- if(lastTick)liveEquity(lastTick);
 }catch(e){}}
 state();setInterval(state,15000);exness();setInterval(exness,15000);controlState();setInterval(controlState,5000);
 fresh();setInterval(fresh,45000);
