@@ -73,20 +73,36 @@ def _patch_proxy():
     return True
 
 
+def masked_login():
+    """Publish-safe masked MT5 login from the local session file.
+    Only the last 3 digits ever leave this machine; never token/password."""
+    try:
+        login = str(json.load(open(SESSION)).get("login") or "")
+        return ("•••" + login[-3:]) if len(login) >= 3 else None
+    except Exception:
+        return None
+
+
+def login_with_password(server, login, password):
+    """One-time MT5 login. Password is used in memory only, never
+    written to disk/log; only the mt5direct session token is saved
+    (0600, gitignored). Caller must clear its password reference."""
+    _patch_proxy()
+    from mt5direct import MT5Client
+    c = MT5Client.from_server(server)
+    c.connect()
+    c.login(int(login), password)
+    c.save_session(SESSION)
+    os.chmod(SESSION, 0o600)
+    return c
+
+
 def connect():
     _patch_proxy()
     from mt5direct import MT5Client
     pw = os.environ.get("MT5_PASSWORD", "")
     if pw and LOGIN:
-        c = MT5Client.from_server(SERVER)
-        c.connect()
-        c.login(int(LOGIN), pw)
-        try:
-            c.save_session(SESSION)
-            os.chmod(SESSION, 0o600)
-        except Exception as e:
-            print("save_session failed:", e)
-        return c
+        return login_with_password(SERVER, LOGIN, pw)
     if os.path.exists(SESSION):
         return MT5Client.resume(SESSION)
     raise SystemExit("no MT5_PASSWORD env and no saved session")
@@ -335,6 +351,8 @@ def write_status(c, result):
         status = {
             "connected": True,
             "server": SERVER,
+            "account_login_masked": masked_login(),
+            "auth_method": "session_token",
             "symbol": SYMBOL,
             "balance": acc.account.balance,
             "credit": acc.account.credit,
@@ -375,6 +393,8 @@ def write_status(c, result):
         status = {
             "connected": False,
             "server": SERVER,
+            "account_login_masked": masked_login(),
+            "auth_method": "session_token",
             "symbol": SYMBOL,
             "last_sync": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "mode": result.get("mode"),

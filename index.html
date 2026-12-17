@@ -109,6 +109,7 @@ td:nth-child(1),th:nth-child(1){width:20%}td:nth-child(2),th:nth-child(2){width:
 <a class="on" data-page-link="harga" href="#harga"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 4"/></svg>Harga</a>
 <a data-page-link="statistik" href="#statistik"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Statistik</a>
 <a data-page-link="indikator" href="#indikator"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Indikator</a>
+<a data-page-link="akun" href="#akun"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Akun</a>
 <a data-page-link="riwayat" href="#riwayat"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Riwayat</a>
 </nav><p class="sub" style="margin-top:20px">DEMO EXNESS MT5<br>XAUUSDm · data persis MT5</p></aside>
 <main>
@@ -208,6 +209,22 @@ td:nth-child(1),th:nth-child(1){width:20%}td:nth-child(2),th:nth-child(2){width:
 
 </section>
 
+<section class="page" data-page="akun" aria-label="Akun MT5">
+<div class="pagehead"><h2>Akun MT5</h2><span class="sub">Login aman</span></div>
+<div class="card" style="margin:12px 0"><b>Login MT5</b>
+<div class="grid" style="margin:10px 0 0">
+<div><div class="k">Status</div><div class="v" id="acc-status" style="font-size:16px">Memuat…</div></div>
+<div><div class="k">Akun</div><div class="v" id="acc-login" style="font-size:16px">—</div></div>
+<div><div class="k">Server</div><div class="v" id="acc-server" style="font-size:16px">—</div></div>
+<div><div class="k">Metode login</div><div class="v" style="font-size:16px">Sesi aman tersimpan</div></div>
+<div><div class="k">Balance / equity</div><div class="v" id="acc-balance" style="font-size:16px">—</div></div>
+<div><div class="k">Sync terakhir</div><div class="v" id="acc-sync" style="font-size:16px">—</div></div>
+</div>
+<p class="sub" style="margin-top:12px">Password <b>tidak pernah</b> diminta di web ini. Web publik tidak aman untuk password MT5. Untuk ganti akun, kirim perintah di bawah ke chat asisten, lalu isi password lewat kartu aman (secure entry) — password tidak lewat chat dan tidak disimpan di web.</p>
+<button class="btn start" id="btn-login-mt5" type="button" style="width:100%;min-height:52px;margin-top:10px">GANTI / LOGIN AKUN MT5</button>
+<div class="sub" id="login-status" style="margin-top:8px"></div></div>
+</section>
+
 <section class="page" data-page="riwayat" aria-label="Riwayat">
 <div class="pagehead"><h2>Riwayat</h2><span class="sub">10 per halaman</span></div>
 <div class="card" id="riwayat-card" style="margin-top:12px"><h2>Riwayat posisi MT5 (closed)</h2>
@@ -226,6 +243,7 @@ td:nth-child(1),th:nth-child(1){width:20%}td:nth-child(2),th:nth-child(2){width:
 <a class="on" data-page-link="harga" href="#harga"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 4"/></svg>Harga</a>
 <a data-page-link="statistik" href="#statistik"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Statistik</a>
 <a data-page-link="indikator" href="#indikator"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Indikator</a>
+<a data-page-link="akun" href="#akun"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Akun</a>
 <a data-page-link="riwayat" href="#riwayat"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Riwayat</a>
 </nav>
 <script>
@@ -338,6 +356,7 @@ function renderExness(x){try{
  const seq=x.sync_seq||(x.last_sync?Date.parse(x.last_sync):0); if(seq&&seq<=lastSeq)return; if(seq)lastSeq=seq;
  lastEx=x;
  $('ex-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span> · '+esc(x.server)+' · '+esc(x.symbol):'<span class="bad">Tidak terhubung</span> · '+esc(x.server);
+ if($('acc-status')){$('acc-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span>':'<span class="bad">Tidak terhubung</span>';$('acc-login').textContent=x.account_login_masked||'—';$('acc-server').textContent=x.server||'—';$('acc-balance').textContent=fmt(x.balance,2)+' / '+fmt(x.equity,2)+' '+(x.currency||'');$('acc-sync').textContent=x.last_sync?new Date(x.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB':'—';}
  const cur=x.currency||'';
  $('ex-balance').textContent=fmt(x.balance,2)+' / '+fmt(x.equity,2)+' '+cur;
  $('ex-margin').textContent=fmt(x.margin,2)+' / '+fmt(x.free_margin,2)+' '+cur;
@@ -375,6 +394,7 @@ function renderExness(x){try{
 }catch(e){$('ex-status').innerHTML='<span class="bad">Status Exness belum tersedia</span>'}}
 let botEnabled=true;
 localStorage.removeItem('gs_github_token');
+if($('btn-login-mt5'))$('btn-login-mt5').addEventListener('click',async()=>{try{await navigator.clipboard.writeText('LOGIN MT5');$('login-status').textContent='Perintah "LOGIN MT5" tersalin. Tempel & kirim ke chat asisten, lalu isi lewat kartu aman.';}catch(e){$('login-status').textContent='Kirim "LOGIN MT5" ke chat asisten, lalu isi lewat kartu aman.';}});
 function renderControl(msg){
  $('btn-start').disabled=botEnabled;
  $('btn-stop').disabled=!botEnabled;
