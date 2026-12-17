@@ -31,6 +31,19 @@ MARKET = os.path.join(HERE, "market.json")
 RISK_PCT = 0.005
 
 
+
+def account_summary(c, tries=4):
+    """get_account_summary() intermittently returns None (17 Dec 21:20 WIB:
+    status snapshot froze with sync_error 'NoneType' has no 'account',
+    dashboard account numbers stopped updating). Retry before failing."""
+    acc = None
+    for i in range(tries):
+        acc = c.get_account_summary()
+        if acc is not None and getattr(acc, "account", None) is not None:
+            return acc
+        time.sleep(0.5 * (i + 1))
+    raise RuntimeError("account summary unavailable after retries")
+
 def _patch_proxy():
     try:
         s = socket.create_connection(("127.0.0.1", 18080), timeout=2)
@@ -80,7 +93,7 @@ def connect():
 
 
 def info(c):
-    acc = c.get_account_summary()
+    acc = account_summary(c)
     out = {"server": SERVER, "balance": acc.account.balance,
            "currency": acc.account.currency, "equity": acc.equity,
            "free_margin": acc.free_margin}
@@ -233,7 +246,7 @@ def write_status(c, result):
     Every number here is read from the Exness MT5 account itself —
     the dashboard must not recompute equity/floating from paper state."""
     try:
-        acc = c.get_account_summary()
+        acc = account_summary(c)
         positions = c.get_positions()
         # mt5direct mis-parses leverage (offset 93 -> 2000000000) and so
         # reports margin 0 / free_margin = equity, which disagrees with
@@ -396,7 +409,7 @@ def feed(c):
     def conv(cs): return [[int(x.time), x.open, x.high, x.low, x.close] for x in cs]
     m1 = conv(c.get_candles(SYMBOL, "M1", 300))
     m5 = conv(c.get_candles(SYMBOL, "M5", 288))
-    acc = c.get_account_summary()
+    acc = account_summary(c)
     tick = capture_tick(c, wait=2.0)
     data = {"ts": int(time.time()), "source": "Exness XAUUSDm",
             "price": ((tick["bid"] + tick["ask"]) / 2 if tick
@@ -462,6 +475,7 @@ def sync(c):
         # If MT5 already closed this exact trade (SL/TP hit there first),
         # reopening it would resurrect a dead trade. Check deal history.
         closed_tag = False
+        out_deals = []
         try:
             hist = fetch_history(c)
             raw = hist[0] if isinstance(hist, tuple) else (hist or [])
@@ -470,8 +484,10 @@ def sync(c):
             tagged_ids = {d.position_id for d in raw
                           if getattr(d, "comment", "") == tag
                           and getattr(d, "entry", "") == "IN"}
-            closed_tag = any(getattr(d, "entry", "") == "OUT"
-                             and d.position_id in tagged_ids for d in raw)
+            out_deals = [d for d in raw
+                         if getattr(d, "entry", "") == "OUT"
+                         and d.position_id in tagged_ids]
+            closed_tag = bool(out_deals)
         except Exception:
             pass
         tick = capture_tick(c, wait=2.0)
@@ -481,9 +497,36 @@ def sync(c):
             beyond = (mid <= paper["sl"] or mid >= paper["tp"]) if paper["side"] == "long" \
                 else (mid >= paper["sl"] or mid <= paper["tp"])
         if closed_tag:
-            events.append(f"skip reopen: {tag} already closed on MT5 (anti-resurrect)")
+            # MT5 closed it first (SL/TP/stop-out there) but paper still
+            # thinks it is open: anti-resurrect alone deadlocks the bot —
+            # paper never opens a new trade until its own SL/TP/time-exit
+            # (17 Dec 21:17-21:28 WIB, SELL closed on MT5, bot flat-out
+            # stopped opening). Close the paper position at the real MT5
+            # exit so the next bot run opens a fresh analysed position.
+            vol = sum(d.volume for d in out_deals) or 1
+            exit_px = sum(d.price * d.volume for d in out_deals) / vol
+            pnl = round(sum(d.profit for d in out_deals), 2)
+            comment = str(getattr(out_deals[-1], "comment", "") or "")
+            reason = ("SL" if "[sl" in comment else
+                      "TP" if "[tp" in comment else "MT5-closed")
+            trade = dict(paper)
+            trade.update({"exit": exit_px, "reason": reason, "pnl": pnl,
+                          "closed": time.strftime(
+                              "%Y-%m-%dT%H:%M:%S+00:00",
+                              time.gmtime(out_deals[-1].time))})
+            st["trades"] = (st.get("trades") or []) + [trade]
+            st["equity"] = round(st.get("equity", 0) + pnl, 2)
+            st["position"] = None
+            tmp = STATE + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(st, f)
+            os.replace(tmp, STATE)
+            events.append(
+                f"MT5 already closed {tag} ({reason} @ {exit_px:.3f}, "
+                f"pnl Rp{pnl:,.0f}); paper closed to match, "
+                f"bot opens fresh next run (anti-resurrect)")
             return {"mode": "sync-live-demo", "events": events,
-                    "paper_position": paper["side"], "real_positions": len(real)}
+                    "paper_position": None, "real_positions": len(real)}
         if beyond:
             events.append("skip open: price already beyond SL/TP (stale paper entry)")
             return {"mode": "sync-live-demo", "events": events,
