@@ -1,5 +1,13 @@
 <!doctype html><html lang="id"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0e13">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Gold Scalper">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <title>Gold Scalper — Demo Exness MT5 XAUUSD</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#0b0e13;color:#f2f4f7;font-variant-numeric:tabular-nums}
@@ -8,7 +16,7 @@ aside{width:220px;flex:none;background:#10141c;border-right:1px solid #232a36;pa
 .logo{font-size:19px;font-weight:800}.logo span{color:#e8b93e}
 .nav{margin-top:22px;display:grid;gap:6px}.nav a{color:#c7cfdb;text-decoration:none;padding:11px 12px;border-radius:10px;font-size:14px;display:flex;gap:9px;align-items:center;min-height:44px}
 .nav a.on{background:#1a2130;color:#fff}.nav svg{width:17px;height:17px;stroke:#e8b93e;fill:none;stroke-width:2}
-main{flex:1;min-width:0;padding:18px;max-width:980px;margin:0 auto;width:100%}
+main{flex:1;min-width:0;padding:calc(18px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));max-width:980px;margin:0 auto;width:100%}
 .top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 h1{font-size:21px;margin:0}.badge{background:#e8b93e;color:#14100a;font-weight:800;font-size:11px;padding:3px 9px;border-radius:99px;vertical-align:2px}
 .sub{color:#93a0b4;font-size:13px;line-height:1.5}
@@ -44,6 +52,10 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <div class="top"><h1>Gold Scalper <span class="badge">DEMO EXNESS MT5</span></h1><div class="sub" id="clock">— WIB</div></div>
 <div class="sub">Bot scalping XAUUSD · semua data persis MT5 Exness · mode agresif demo · bebas buka posisi · semua indikator · SL/TP tetap</div>
 
+<div class="card" id="pwaHint" hidden style="margin:12px 0;border-color:#e8b93e">
+<div style="font-weight:800">Pasang jadi aplikasi di iPhone</div>
+<div class="sub" style="margin-top:4px">Di Safari: ketuk tombol <b>Bagikan</b> (kotak + panah ke atas) → <b>Tambahkan ke Layar Utama</b> → <b>Tambah</b>. Sesudah itu Gold Scalper terbuka layar penuh seperti aplikasi, data tetap realtime dari MT5.</div>
+<button class="btn start" id="pwaHintClose" style="min-height:44px;margin-top:10px">Mengerti</button></div>
 <div class="controls">
 <button class="btn start" id="btn-start" type="button">▶ START BOT</button>
 <button class="btn stop" id="btn-stop" type="button">■ STOP BOT</button>
@@ -268,4 +280,17 @@ async function fresh(){
 renderControl();
 mqttSubscribe('wss://broker.emqx.io:8084/mqtt');
 fresh();setInterval(fresh,15000);
-</script></body></html>
+</script><script>
+(function(){
+  var standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  var isiOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  var hint = document.getElementById('pwaHint');
+  if (hint && isiOS && !standalone && !localStorage.getItem('pwaHintDismissed')) hint.hidden = false;
+  var close = document.getElementById('pwaHintClose');
+  if (close) close.onclick = function(){ hint.hidden = true; try{localStorage.setItem('pwaHintDismissed','1')}catch(e){} };
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); });
+  }
+})();
+</script>
+</body></html>
