@@ -20,6 +20,10 @@ if ! (exec 3<>/dev/tcp/127.0.0.1/18080) 2>/dev/null; then
   nohup python3 ~/workspace/mt5-exness/proxy_fwd.py > ~/workspace/mt5-exness/proxy_fwd.log 2>&1 9>&- &
   sleep 2
 fi
+# True realtime tick daemon watchdog: persistent MT5 tick -> MQTT stream.
+if ! pgrep -f "mt5_stream.py" >/dev/null 2>&1; then
+  nohup .venv/bin/python mt5_stream.py >> .stream.log 2>&1 9>&- &
+fi
 EXNESS_LIVE_ORDERS=1 timeout 120 .venv/bin/python exness_adapter.py all >> .adapter.log 2>&1 || python3 bot.py
 wait $CONTROL_PID 2>/dev/null || true
 echo "$(date -u +%FT%TZ) total_s=$(( $(date +%s) - T_START ))" >> .timing.log

@@ -11,6 +11,7 @@ from urllib.parse import urlparse, unquote
 
 TOPIC = "goldscalper/vexor/control/9f3ka7x2q8"
 DASH_TOPIC = "goldscalper/vexor/dashboard/9f3ka7x2q8"
+TICK_TOPIC = "goldscalper/vexor/tick/9f3ka7x2q8"
 # EMQX first: it is the broker that reliably answers from the VM.
 # Reading every broker serially was the main realtime lag (~20s/run).
 BROKERS = [("broker.emqx.io", 8084, "/mqtt"),

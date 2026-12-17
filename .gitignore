@@ -10,3 +10,5 @@ dashboard.json
 .timing.log
 .last_pull
 .last_publish
+.stream.log
+.stream-status.json

@@ -95,18 +95,45 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <script>
 const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
-let lastBid=null,lastAsk=null,stateAt=0,lastState=null,lastEx=null,lastSeq=0,lastMqttAt=0,prevShownBid=null;
+let lastBid=null,lastAsk=null,stateAt=0,lastState=null,lastEx=null,lastSeq=0,lastMqttAt=0,prevShownBid=null,tickSeq=0,tickAt=0,tickCount=0;
 setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB';renderStatus()},1000);
 function renderStatus(){
  const age=lastEx&&lastEx.last_sync?Math.max(0,Math.round((Date.now()-Date.parse(lastEx.last_sync))/1000)):null;
  $('updated').innerHTML='<span class="tickdot"></span>Harga MT5 Exness XAUUSDm · bid '+fmt(lastBid,3)+' · ask '+fmt(lastAsk,3)+
- (age!=null?' · sync MT5 '+age+' dtk lalu':' · menghubungkan MT5…')+
- '<br><span class="sub">Sumber tunggal: akun MT5 Exness. Semua angka dari snapshot sync yang sama, update tiap ±10–15 dtk.</span>';
+ (tickAt?' · tick #'+tickCount+' · '+Math.max(0,Math.round((Date.now()-tickAt)/100)/10)+' dtk lalu':' · menghubungkan tick MT5…')+
+ '<br><span class="sub">Tick ASLI MT5 Exness, stream langsung tiap tick server. Akun/posisi disync berkala; floating/equity bergerak mengikuti tick MT5 yang sama.</span>';
  if(stateAt){const sec=Math.max(0,Math.round((Date.now()-stateAt)/1000));
   $('q-age').textContent='State bot umur '+sec+' dtk'+(sec>180?' — BASI, cek bot':'');
   $('q-age').className='sub '+(sec>180?'bad':'');}
  if(lastEx&&lastEx.last_sync){const a=Math.max(0,Math.round((Date.now()-Date.parse(lastEx.last_sync))/1000));
   $('ex-sync').textContent=new Date(lastEx.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+a+' dtk';}
+}
+function applyTick(t){
+ if(!t||t.bid==null)return;
+ if(t.seq&&t.seq<=tickSeq&&!t.retained)return;
+ if(t.seq)tickSeq=Math.max(tickSeq,t.seq);
+ tickAt=Date.now();tickCount++;
+ lastBid=t.bid;lastAsk=t.ask;
+ const el=$('price');el.textContent=fmt(t.bid,3);
+ if(prevShownBid!=null&&t.bid!==prevShownBid)el.className='price '+(t.bid>prevShownBid?'up':'dn');
+ prevShownBid=t.bid;
+ // Floating/equity from THIS MT5 tick + last MT5 account snapshot:
+ // same formula MT5 uses (entry, lot, contract 100, fx snapshot).
+ const x=lastEx,pos=x&&(x.positions_detail||[])[0];
+ if(x&&pos&&x.fx_usdidr_mt5){
+  const cur=pos.type==='BUY'?t.bid:t.ask,sign=pos.type==='BUY'?1:-1;
+  const profit=sign*(cur-pos.price_open)*pos.volume*100*x.fx_usdidr_mt5;
+  const equity=x.balance+(x.credit||0)+profit;
+  $('pos-now').textContent=fmt(cur,3);
+  $('pos-float').textContent=(profit>=0?'+':'')+'Rp'+fmt(profit,2);
+  $('pos-float').className='v '+(profit>=0?'pos':'neg');
+  $('pos-dist').textContent=(pos.sl?fmt(Math.abs(cur-pos.sl),3):'—')+' / '+(pos.tp?fmt(Math.abs(pos.tp-cur),3):'—');
+  $('equity').textContent='Rp'+fmt(equity,2);$('equity').className='v '+(profit>=0?'pos':'neg');
+  $('daypnl').textContent=(profit>=0?'+':'')+'Rp'+fmt(profit,2);$('daypnl').className='v '+(profit>=0?'pos':'neg');
+  $('ex-balance').textContent=fmt(x.balance,2)+' / '+fmt(equity,2)+' '+(x.currency||'');
+  if(x.margin!=null)$('ex-margin').textContent=fmt(x.margin,2)+' / '+fmt(equity-x.margin,2)+' '+(x.currency||'');
+ }
+ renderStatus();
 }
 function renderState(s){try{const sn=s.snapshot||{};
  const tNew=sn.time?Date.parse(sn.time):0;
@@ -196,6 +223,7 @@ $('btn-stop').onclick=()=>setBot(false);
 // Direct stream from the bot: retained MQTT dashboard payload, pushed
 // the second MT5 sync finishes (no GitHub CDN lag).
 const DASH_TOPIC='goldscalper/vexor/dashboard/9f3ka7x2q8';
+const TICK_TOPIC='goldscalper/vexor/tick/9f3ka7x2q8';
 function mqttSubscribe(url){
  try{
   const ws=new WebSocket(url,'mqtt');ws.binaryType='arraybuffer';
@@ -204,7 +232,7 @@ function mqttSubscribe(url){
    ws.send(mqttPacket(0x10,[...mqttStr('MQTT'),4,2,0,60,...mqttStr(cid)]));};
   ws.onmessage=ev=>{
    const d=new Uint8Array(ev.data);
-   if(d[0]>>4===2){ws.send(mqttPacket(0x82,[0,1,...mqttStr(DASH_TOPIC),0]));return;}
+   if(d[0]>>4===2){ws.send(mqttPacket(0x82,[0,1,...mqttStr(DASH_TOPIC),0,...mqttStr(TICK_TOPIC),0]));return;}
    const nb=new Uint8Array(buf.length+d.length);nb.set(buf);nb.set(d,buf.length);buf=nb;
    while(buf.length>=2){
     let mult=1,rl=0,i=1;
@@ -213,8 +241,10 @@ function mqttSubscribe(url){
     const pkt=buf.slice(0,i+rl);buf=buf.slice(i+rl);
     if(pkt[0]>>4===3){
      const body=pkt.slice(i);const tlen=(body[0]<<8)|body[1];
-     try{const msg=JSON.parse(new TextDecoder().decode(body.slice(2+tlen)));
-      lastMqttAt=Date.now();applyPayload(msg);
+     try{const topic=new TextDecoder().decode(body.slice(2,2+tlen));
+      const msg=JSON.parse(new TextDecoder().decode(body.slice(2+tlen)));
+      lastMqttAt=Date.now();
+      if(topic===TICK_TOPIC)applyTick(msg);else applyPayload(msg);
      }catch(e){}
     }
    }
