@@ -6,12 +6,13 @@ AGGRESSIVE DEMO mode (Junes 17 Dec 2026): bebas buka posisi, target
 agresif, buka posisi saat START, pakai semua teknik/indikator sebagai
 voting arah (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI,
 Williams %R, ROC, Ichimoku, Donchian, VWAP, Parabolic SAR, ATR, tren
-M5). SL/TP TETAP: SL 2xATR, TP RR1.5, time-exit 20m (BE 0.8R dihapus
-17 Dec: backtest candle hari itu BE membunuh pemenang yang sempat
-turun dulu; anti-chase |harga-EMA20|<=1.2xATR, cooldown SL 3m).
-Risk cap diabaikan untuk demo (lot minimum 0.01 selalu diizinkan),
-maks 50 entry/hari, halt katastrofe -10%/hari. Gate entry longgar
-(vote |score|>=2/16, RSI 45-75 long / 25-55 short, cooldown SL 1m).
+M5). SL/TP TETAP: SL 2xATR, TP RR1.5, time-exit 60m.
+17 Dec 20:07 WIB Junes: "Lakukan open posisi setiap saat" dan
+anti-chase dicabut. Selama START, data segar, ATR valid, dan margin
+cukup, bot menganalisis arah dari voting indikator lalu langsung
+membuka satu posisi setiap kali flat. Tidak ada gate anti-chase,
+vote minimum, RSI, sesi, cooldown, kuota entry, atau halt entry.
+STOP tetap menghentikan entry baru; posisi terbuka tetap SL/TP.
 State in state.json next to this file. Prints one JSON line summary.
 Cron runs every 5m, so each run replays every new completed 1m bar
 (entry + SL/TP/BE/time management per bar), not just the last bar."""
@@ -28,11 +29,8 @@ FX = 16700.0  # USDIDR, refreshed in main()
 SPREAD = 0.30
 SOURCE = "biquote"
 RISK_PCT = 0.005
-MAX_ENTRIES = 50
-HALT_PCT = 0.10
-VOTE_MIN = 2          # loosened 17 Dec: was 6/16, waited too long
-SL_COOLDOWN_SEC = 300  # backtest 17 Dec eve: cooldown 5m best of 3/5/10/15
-EXT_MAX_ATR = 0.8      # anti-chase; backtest PAXG 45d: 0.8 >> 1.2 both halves
+HALT_PCT = 0.10  # snapshot label only; no longer blocks always-open demo entry
+SL_COOLDOWN_SEC = 0  # always-open: no waiting after SL
 TIME_EXIT_SEC = 60*60  # backtest: 20m time-exit cut winners; 60m best balance
 RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
@@ -254,6 +252,7 @@ def process(st, cs, price, now_ts, m5=()):
                     pass
                 break
         st["cooldown_until"] = min(st["cooldown_until"], cap)
+    st["cooldown_until"] = 0
     events = []; signal = "none"
     if st["last_bar"]:
         todo = [i for i, c in enumerate(cs) if c[0] > st["last_bar"]]
@@ -294,13 +293,10 @@ def process(st, cs, price, now_ts, m5=()):
         daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
         if sig != "none" and not st["position"] and i >= 60:
             _vd, _vs, _ = indicator_vote(cs[:i+1], m5)
-            if _vd != sig or abs(_vs) < VOTE_MIN:
-                sig = "none"
-            if a[i] > 0 and abs(cl - e20[i]) > EXT_MAX_ATR * a[i]:
-                sig = "none"  # anti-chase: harga sudah lari dari EMA20
+            # Analyze direction first; indicator vote is authoritative.
+            sig = _vd
         if (sig != "none" and not st["position"]
-                and st["entries_today"] < MAX_ENTRIES and daily_pnl_pct > -HALT_PCT
-                and a[i] > 0 and bot_enabled() and in_session_ts(bar_end) and margin_ok(cl) and bar_end >= st.get("cooldown_until",0)):
+                and a[i] > 0 and bot_enabled() and margin_ok(cl)):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
             dist = 2.0 * a[i]  # wider SL: 1.5xATR was noise-stopped 6/7
@@ -325,11 +321,8 @@ def process(st, cs, price, now_ts, m5=()):
     st["_indicators"] = ind_detail
     daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
     fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60
-    extended = a[-1] > 0 and abs(price - e20[-1]) > EXT_MAX_ATR * a[-1]
-    rsi_ok = (RSI_LONG_MIN <= r[-1] < RSI_LONG_MAX) if ind_dir == "long" else (RSI_SHORT_MIN < r[-1] <= RSI_SHORT_MAX)
-    if (not st["position"] and bot_enabled() and fresh and in_session_ts(now_ts) and margin_ok(price) and a[-1] > 0 and not extended and rsi_ok
-            and abs(ind_score) >= VOTE_MIN and now_ts >= st.get("cooldown_until",0)
-            and st["entries_today"] < MAX_ENTRIES and daily_pnl_pct > -HALT_PCT):
+    rsi_ok = True  # RSI is analyzed in the vote, not an entry blocker
+    if (not st["position"] and bot_enabled() and fresh and margin_ok(price) and a[-1] > 0):
         d = 1 if ind_dir == "long" else -1
         entry = price + d * SPREAD / 2
         dist = 2.0 * a[-1]
@@ -353,12 +346,7 @@ def process(st, cs, price, now_ts, m5=()):
             close_position(st, events, pos["tp"], "TP", now_ts)
         elif now_ts - pos["opened"] >= TIME_EXIT_SEC:
             close_position(st, events, price, "time", now_ts)
-    # halt katastrofe 10% realized+unrealized: close + block
-    if st["position"]:
-        p0=st["position"]; d0=1 if p0["side"]=="long" else -1
-        fl0=((price-p0["entry"])*d0-SPREAD/2)*p0["units"]*FX
-        if (st["equity"]+fl0-st["day_start_equity"])/st["day_start_equity"] <= -HALT_PCT:
-            close_position(st, events, price, "halt", now_ts)
+    # Always-open demo: no halt close/entry block. SL/TP/time-exit remain.
     floating = 0.0
     if st["position"]:
         p = st["position"]; d = 1 if p["side"] == "long" else -1
@@ -385,31 +373,20 @@ def process(st, cs, price, now_ts, m5=()):
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     reasons=[
-      ("mode","Mode agresif demo — bebas buka posisi",True),
+      ("mode","Mode selalu open posisi — anti-chase dicabut",True),
       ("pause","Bot START (tidak di-stop)",not sn["paused"]),
-      ("halt","Belum kena halt katastrofe 10%",not sn["halted"]),
-      ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} (gate |score|>={VOTE_MIN})",abs(ind.get('score',0))>=VOTE_MIN),
-      ("sltp","SL 2×ATR + TP RR 1,5 + time-exit 60m, anti-chase 0,8×ATR, sesi 14-03 WIB",True),
-      # Actual entry blockers must be visible (17 Dec 2026: vote +16
-      # but price 2.2xATR above EMA20, dashboard wrongly said
-      # "posisi dibuka run berikut" while anti-chase blocked entry).
-      ("antichase",f"Anti-chase: harga {abs(price-e20[-1]):.2f} dari EMA20 (batas {EXT_MAX_ATR*a[-1]:.2f})"
-                   + (" — terlalu jauh, menunggu harga mendekat" if extended else " — aman"),
-       not extended),
-      ("rsi",f"RSI {r[-1]:.1f} untuk {ind_dir}" + ("" if rsi_ok else " — di luar zona entry"),rsi_ok),
-      ("sesi","Sesi trading 14.00–03.00 WIB" + ("" if in_session_ts(now_ts) else " — di luar sesi"),
-       in_session_ts(now_ts)),
-      ("cooldown","Cooldown setelah SL selesai" if now_ts>=st.get("cooldown_until",0)
-                  else f"Cooldown SL sampai {datetime.fromtimestamp(st['cooldown_until'],timezone.utc).strftime('%H:%M')} UTC",
-       now_ts>=st.get("cooldown_until",0)),
+      ("arah",f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator",True),
+      ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} — tanpa gate minimum",True),
+      ("sltp","SL 2×ATR + TP RR 1,5 + time-exit 60m",True),
+      ("rsi",f"RSI {r[-1]:.1f} ikut dianalisis — bukan penghalang entry",True),
       ("margin","Margin cukup untuk lot "+f"{lot_setting():.2f}",margin_ok(price)),
-      ("posisi","Posisi terbuka" if st["position"] else "Flat — menunggu semua gate lolos",True),
-      ("kuota",f"Kuota entry hari ini ({st['entries_today']}/{MAX_ENTRIES})",st["entries_today"]<MAX_ENTRIES),
+      ("posisi","Posisi terbuka" if st["position"] else "Flat — langsung open posisi run ini",True),
+      ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
     ]
     sn["reasons"]=[{"k":k,"label":l,"ok":bool(o)} for k,l,o in reasons]
     sn["main_reason"]=("Posisi terbuka, menunggu SL/TP" if st["position"]
                        else next((l for k,l,o in reasons if not o),
-                                 "Flat + START — semua gate lolos, posisi dibuka run berikut"))
+                                 "Flat + START — arah dianalisis, posisi langsung dibuka"))
     st.pop("_indicators", None)
     if len(st.get("trades", [])) > 500:
         st["trades"] = st["trades"][-500:]
