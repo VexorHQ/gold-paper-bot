@@ -107,12 +107,12 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;b
 <script>
 const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
-let lastBid=null,lastAsk=null,stateAt=0,lastState=null,lastEx=null,lastSeq=0,lastMqttAt=0,prevShownBid=null,tickSeq=0,tickAt=0,tickCount=0;
+let lastBid=null,lastAsk=null,stateAt=0,lastState=null,lastEx=null,lastSeq=0,lastMqttAt=0,prevShownBid=null,tickSeq=0,tickAt=0,tickCount=0,tickSession=null;
 setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB';renderStatus()},1000);
 function renderStatus(){
  const age=lastEx&&lastEx.last_sync?Math.max(0,Math.round((Date.now()-Date.parse(lastEx.last_sync))/1000)):null;
  $('updated').innerHTML='<span class="tickdot"></span>Harga MT5 Exness XAUUSDm · bid '+fmt(lastBid,3)+' · ask '+fmt(lastAsk,3)+
- (tickAt?' · tick #'+tickCount+' · '+Math.max(0,Math.round((Date.now()-tickAt)/100)/10)+' dtk lalu':' · menghubungkan tick MT5…')+
+ (tickAt?' · tick #'+tickCount+' · '+Math.max(0,Math.round((Date.now()-tickAt)/100)/10)+' dtk lalu'+((Date.now()-tickAt)>5000?' — MENYAMBUNG ULANG…':''):' · menghubungkan tick MT5…')+
  '<br><span class="sub">Tick ASLI MT5 Exness, stream langsung tiap tick server. Akun/posisi disync berkala; floating/equity bergerak mengikuti tick MT5 yang sama.</span>';
  if(stateAt){const sec=Math.max(0,Math.round((Date.now()-stateAt)/1000));
   $('q-age').textContent='State bot umur '+sec+' dtk'+(sec>180?' — BASI, cek bot':'');
@@ -122,6 +122,7 @@ function renderStatus(){
 }
 function applyTick(t){
  if(!t||t.bid==null)return;
+ if(t.session&&t.session!==tickSession){tickSession=t.session;tickSeq=0;} // daemon restarted: seq resets, accept again
  if(t.seq&&t.seq<=tickSeq&&!t.retained)return;
  if(t.seq)tickSeq=Math.max(tickSeq,t.seq);
  tickAt=Date.now();tickCount++;

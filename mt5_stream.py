@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 STATUS = os.path.join(HERE, ".stream-status.json")
 SYMBOL = os.environ.get("MT5_SYMBOL", "XAUUSDm")
+SESSION = int(time.time() * 1000)  # dashboard resets tick seq on new session
 
 
 def log(*a):
@@ -98,7 +99,7 @@ def main():
             "bid": t.bid, "ask": t.ask, "last": t.last,
             "spread": round(t.ask - t.bid, 3),
             "ts": t.timestamp, "seq": seq[0],
-            "recv_ms": int(now * 1000), "symbol": SYMBOL,
+            "recv_ms": int(now * 1000), "symbol": SYMBOL, "session": SESSION,
         }).encode()
         if pub.publish(mq.TICK_TOPIC, payload):
             stats["published"] += 1
@@ -129,11 +130,11 @@ def main():
                         "bid": stats["last_bid"], "ask": stats["last_ask"],
                         "spread": round(stats["last_ask"] - stats["last_bid"], 3),
                         "seq": seq[0], "recv_ms": stats["last_tick_ms"],
-                        "symbol": SYMBOL, "retained": True}).encode(),
+                        "symbol": SYMBOL, "session": SESSION, "retained": True}).encode(),
                         retain=True)
-                if time.time() * 1000 - stats["last_tick_ms"] > 60000 \
+                if time.time() * 1000 - stats["last_tick_ms"] > 20000 \
                         and stats["ticks"] > 0:
-                    log("no tick 60s, reconnecting MT5")
+                    log("no tick 20s, reconnecting MT5")
                     break
             try:
                 c.stop_tick_listener(); c.logout()
@@ -145,4 +146,11 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    while True:  # supervisor: never die on MT5/MQTT drop
+        try:
+            main()
+        except KeyboardInterrupt:
+            raise
+        except BaseException as e:
+            log("stream supervisor restart:", repr(e))
+            time.sleep(2)
