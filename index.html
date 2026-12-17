@@ -291,7 +291,7 @@ tbody tr{transition:background .2s}
 <div><div class="k">Lot / simbol</div><div class="v" id="pos-lot" style="font-size:16px">—</div></div>
 <div><div class="k">Profit posisi MT5</div><div class="v" id="pos-float" style="font-size:16px">—</div></div>
 <div><div class="k">Jarak ke SL / TP</div><div class="v" id="pos-dist" style="font-size:16px">—</div></div>
-<div style="grid-column:1/-1"><div class="k">Posisi harga di antara SL ↔ TP</div><div class="sltp"><b id="pos-entry-mark" style="left:40%;display:none" title="Harga entry"></b><i id="pos-progress" style="left:50%"></i></div><div class="meterlbl"><span>SL</span><span id="pos-progress-lbl">—</span><span>TP</span></div></div>
+<div style="grid-column:1/-1"><div class="k">Posisi harga di antara SL ↔ TP</div><div class="sltp"><b id="pos-entry-mark" style="left:50%;display:none" title="Harga entry (netral)"></b><i id="pos-progress" style="left:50%"></i></div><div class="meterlbl"><span>SL</span><span id="pos-progress-lbl">—</span><span>TP</span></div></div>
 <div><div class="k">Dibuka / durasi</div><div class="v" id="pos-opened" style="font-size:16px">—</div></div>
 </div></div>
 </div>
@@ -438,11 +438,11 @@ function renderPosProgress(cur,pos,profit){
   $('pos-progress').style.left='50%';$('pos-entry-mark').style.display='none';
   $('pos-progress-lbl').textContent='—';$('pos-progress-lbl').className='';return;
  }
- const pct=Math.max(0,Math.min(100,(cur-pos.sl)/(pos.tp-pos.sl)*100));
- $('pos-progress').style.left=pct+'%';
  if(pos.price_open!=null){
-  const entryPct=Math.max(0,Math.min(100,(pos.price_open-pos.sl)/(pos.tp-pos.sl)*100));
-  const mark=$('pos-entry-mark');mark.style.left=entryPct+'%';mark.style.display='block';
+  // Neutral/entry line is exactly centered: SL=0%, entry=50%, TP=100%.
+  // Piecewise mapping keeps ball percentage aligned with the label even
+  // though TP distance is larger than SL distance (RR 1.5).
+  const mark=$('pos-entry-mark');mark.style.left='50%';mark.style.display='block';
   // Percentage is progress FROM ENTRY, not position inside the whole SL-TP
   // range: entry=0%, TP=+100%, SL=-100%. (Whole-range pct read ~40% at entry
   // and ~49% when price had only covered 16% of entry->TP.)
@@ -451,6 +451,8 @@ function renderPosProgress(cur,pos,profit){
   const tpDist=Math.abs(pos.tp-pos.price_open),slDist=Math.abs(pos.price_open-pos.sl);
   const denom=move>=0?tpDist:slDist;
   const progress=denom>0?move/denom*100:0;
+  const ballPct=Math.max(0,Math.min(100,50+progress/2));
+  $('pos-progress').style.left=ballPct+'%';
   const pctText=(progress>0?'+':progress<0?'−':'')+Math.abs(progress).toFixed(1).replace('.',',')+'%';
   // Label names the floating result + percentage only (no Rp amount, per
   // Junes): a bare "ke TP · minus" read as if price were heading to TP
@@ -471,6 +473,7 @@ function renderPosProgress(cur,pos,profit){
    lbl.className=move<0?'neg':'pos';
   }
  }else{
+  $('pos-progress').style.left='50%';
   $('pos-entry-mark').style.display='none';
   $('pos-progress-lbl').textContent='—';$('pos-progress-lbl').className='';
  }
