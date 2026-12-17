@@ -6,8 +6,12 @@ cd ~/workspace/gold-paper-bot || exit 1
 exec 9>.run_all.lock
 flock -n 9 || { echo "already running"; exit 0; }
 git checkout -q -- control.json 2>/dev/null || true
-git pull --ff-only -q 2>/dev/null || true
-timeout 45 python3 mqtt_control.py sync >/dev/null 2>&1 || true
+# git pull every cycle was seconds of lag; MQTT control is primary.
+if [ ! -f .last_pull ] || [ $(( $(date +%s) - $(stat -c %Y .last_pull) )) -gt 120 ]; then
+  timeout 20 git pull --ff-only -q 2>/dev/null || true
+  touch .last_pull
+fi
+timeout 15 python3 mqtt_control.py sync >/dev/null 2>&1 || true
 if ! (exec 3<>/dev/tcp/127.0.0.1/18080) 2>/dev/null; then
   nohup python3 ~/workspace/mt5-exness/proxy_fwd.py > ~/workspace/mt5-exness/proxy_fwd.log 2>&1 9>&- &
   sleep 2
@@ -17,6 +21,12 @@ python3 -c "import json;json.dump({'state':json.load(open('state.json')),'exness
 # Publish state to the `state` branch only: committing state to main every
 # ~30s saturates GitHub Pages builds and the dashboard code never deploys.
 WT=~/workspace/gold-paper-bot-state
+# Dashboard now streams via MQTT; GitHub state branch is fallback only,
+# publish at most once a minute instead of blocking every cycle.
+if [ -f .last_publish ] && [ $(( $(date +%s) - $(stat -c %Y .last_publish) )) -lt 60 ]; then
+  exit 0
+fi
+touch .last_publish
 if [ ! -d "$WT/.git" ] && [ ! -f "$WT/.git" ]; then
   git fetch -q origin state 2>/dev/null || true
   git worktree add -q "$WT" state 2>/dev/null || git worktree add -q -b state "$WT" origin/state 2>/dev/null || true

@@ -10,8 +10,11 @@ import base64, hashlib, json, os, socket, ssl, struct, sys, time
 from urllib.parse import urlparse, unquote
 
 TOPIC = "goldscalper/vexor/control/9f3ka7x2q8"
-BROKERS = [("broker.hivemq.com", 8884, "/mqtt"),
-           ("broker.emqx.io", 8084, "/mqtt"),
+DASH_TOPIC = "goldscalper/vexor/dashboard/9f3ka7x2q8"
+# EMQX first: it is the broker that reliably answers from the VM.
+# Reading every broker serially was the main realtime lag (~20s/run).
+BROKERS = [("broker.emqx.io", 8084, "/mqtt"),
+           ("broker.hivemq.com", 8884, "/mqtt"),
            ("test.mosquitto.org", 8081, "/mqtt")]
 
 def _rl(n):
@@ -125,9 +128,28 @@ def publish(value, topic=TOPIC):
         return ",".join(ok)
     raise IOError(f"publish failed: {last}")
 
-def read(topic=TOPIC, wait=6):
-    last = None; found = []
-    for host, port, path in BROKERS:
+def publish_json(payload, topic=DASH_TOPIC):
+    """Retained JSON publish to the fastest broker only (dashboard stream).
+    Returns broker host; raises if every broker fails."""
+    data = payload if isinstance(payload, (bytes, str)) else json.dumps(payload)
+    if isinstance(data, str):
+        data = data.encode()
+    last = None
+    for host, port, path in BROKERS[:2]:
+        try:
+            ws = WS(host, port, path); _connect(ws)
+            ws.send(_packet(0x31, _str(topic) + data))  # QoS0 retained
+            time.sleep(0.2)
+            ws.send(_packet(0xE0, b""))
+            return host
+        except Exception as e:
+            last = e
+    raise IOError(f"publish_json failed: {last}")
+
+def _read_one(broker, topic, wait):
+    host, port, path = broker
+    found = []
+    if True:
         try:
             ws = WS(host, port, path); _connect(ws)
             ws.send(_packet(0x82, struct.pack(">H", 1) + _str(topic) + b"\x00"))
@@ -149,16 +171,23 @@ def read(topic=TOPIC, wait=6):
                         body = pkt[i:]
                         tlen = struct.unpack(">H", body[:2])[0]
                         found.append((body[2+tlen:].decode(errors="replace"), host)); break
-        except Exception as e:
-            last = e
+        except Exception:
+            pass
+    return found
+
+def read(topic=TOPIC, wait=2):
+    """Parallel read of all brokers (was serial: ~20s of lag per run)."""
+    from concurrent.futures import ThreadPoolExecutor
+    found = []
+    with ThreadPoolExecutor(max_workers=len(BROKERS)) as ex:
+        for part in ex.map(lambda b: _read_one(b, topic, wait), BROKERS):
+            found += part
     if found:
         def ts_of(v):
             try: return int(v.split(":", 1)[1])
             except Exception: return 0
         return max(found, key=lambda x: ts_of(x[0]))
-    if last is None:
-        return None, BROKERS[0][0]
-    raise IOError(f"read failed: {last}")
+    return None, BROKERS[0][0]
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "read"

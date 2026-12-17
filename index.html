@@ -101,7 +101,7 @@ function renderStatus(){
  const ago=lastTickAt?Math.round((Date.now()-lastTickAt)/1000):null;
  $('updated').innerHTML='<span class="tickdot"></span>Tick live XAUUSD · bid '+fmt(lastBid,3)+' · ask '+fmt(lastAsk,3)+
  (lastTickAt?' · tick #'+tickCount+' · '+ago+' dtk lalu':' · menghubungkan feed tick…')+
- '<br><span class="sub">Angka ter-anchor persis MT5 Exness tiap sync (±30 dtk), bergerak tick-per-detik di antaranya.</span>';
+ '<br><span class="sub">Stream langsung dari bot (MQTT) + tick live; angka ter-anchor persis MT5 Exness tiap sync.</span>';
  if(stateAt){const sec=Math.max(0,Math.round((Date.now()-stateAt)/1000));
   $('q-age').textContent='State bot umur '+sec+' dtk'+(sec>180?' — BASI, cek bot':'');
   $('q-age').className='sub '+(sec>180?'bad':'');}
@@ -137,15 +137,32 @@ function renderTick(){
 }
 async function tick(){try{
  const t=await(await fetch('https://biquote.io/api/XAUUSD?t='+Date.now(),{cache:'no-store'})).json();
- if(t&&t.bid){feedBid=t.bid;feedAsk=t.ask;tock();}
+ // Reject stale quotes: a frozen feed made every number look dead.
+ const age=t&&t.timestamp?Date.now()-Date.parse(t.timestamp):0;
+ if(t&&t.bid&&!t.stale&&age<15000){feedBid=t.bid;feedAsk=t.ask;tock();}
 }catch(e){}}
+// Live gold tick websocket (delta only, anchored to exact MT5 price).
+function coinbaseTick(){
+ try{
+  const ws=new WebSocket('wss://ws-feed.exchange.coinbase.com');
+  ws.onopen=()=>ws.send(JSON.stringify({type:'subscribe',product_ids:['PAXG-USD'],channels:['ticker']}));
+  ws.onmessage=ev=>{try{const m=JSON.parse(ev.data);
+   if(m.type==='ticker'&&m.best_bid){feedBid=parseFloat(m.best_bid);feedAsk=parseFloat(m.best_ask||m.best_bid);tock();}
+  }catch(e){}};
+  ws.onclose=()=>setTimeout(coinbaseTick,3000);
+  ws.onerror=()=>{try{ws.close()}catch(e){}};
+ }catch(e){setTimeout(coinbaseTick,5000);}
+}
 function tock(){tickCount++;lastTickAt=Date.now();
  if(!anchor){lastBid=feedBid;lastAsk=feedAsk;$('price').textContent=fmt(feedBid,3);renderStatus();return;}
  renderTick();}
 async function state(){try{
  const s=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/state/state.json?t='+Date.now(),{cache:'no-store'})).json();renderState(s);
 }catch(e){}}
-function renderState(s){try{const sn=s.snapshot||{};lastState=s;
+function renderState(s){try{const sn=s.snapshot||{};
+ const tNew=sn.time?Date.parse(sn.time):0;
+ if(tNew&&stateAt&&tNew<stateAt)return; // never let cached data overwrite newer stream
+ lastState=s;
  stateAt=sn.time?Date.parse(sn.time):0;
  $('q-bot').innerHTML=sn.paused?'<span class="bad">PAUSE</span>':'<span class="ok">Jalan · agresif demo</span>';
  $('q-halt').textContent=sn.halted?'HALT katastrofe 10% kena':'Halt 10% belum kena · entry '+(sn.entries_today??s.entries_today)+'/50';
@@ -157,7 +174,9 @@ function renderState(s){try{const sn=s.snapshot||{};lastState=s;
 async function exness(){try{
  const x=await(await fetch('https://raw.githubusercontent.com/VexorHQ/gold-paper-bot/state/exness.json?t='+Date.now(),{cache:'no-store'})).json();renderExness(x);
 }catch(e){}}
-function renderExness(x){try{lastEx=x;
+function renderExness(x){try{
+ if(lastEx&&x.last_sync&&lastEx.last_sync&&Date.parse(x.last_sync)<Date.parse(lastEx.last_sync))return;
+ lastEx=x;
  $('ex-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span> · '+x.server+' · '+x.symbol:'<span class="bad">Tidak terhubung</span> · '+x.server;
  const cur=x.currency||'';
  $('ex-balance').textContent=fmt(x.balance,2)+' / '+fmt(x.equity,2)+' '+cur;
@@ -236,10 +255,44 @@ async function setBot(enabled){
 }
 $('btn-start').onclick=()=>setBot(true);
 $('btn-stop').onclick=()=>setBot(false);
+// Direct stream from the bot: retained MQTT dashboard payload, pushed
+// the second MT5 sync finishes (no GitHub CDN lag).
+const DASH_TOPIC='goldscalper/vexor/dashboard/9f3ka7x2q8';
+function mqttSubscribe(url){
+ try{
+  const ws=new WebSocket(url,'mqtt');ws.binaryType='arraybuffer';
+  let buf=new Uint8Array(0);
+  ws.onopen=()=>{const cid='gsd-'+Math.random().toString(36).slice(2,12);
+   ws.send(mqttPacket(0x10,[...mqttStr('MQTT'),4,2,0,60,...mqttStr(cid)]));};
+  ws.onmessage=ev=>{
+   const d=new Uint8Array(ev.data);
+   if(d[0]>>4===2){ws.send(mqttPacket(0x82,[0,1,...mqttStr(DASH_TOPIC),0]));return;}
+   const nb=new Uint8Array(buf.length+d.length);nb.set(buf);nb.set(d,buf.length);buf=nb;
+   while(buf.length>=2){
+    let mult=1,rl=0,i=1;
+    while(i<buf.length){rl+=(buf[i]&0x7F)*mult;mult*=128;i++;if(!(buf[i-1]&0x80))break;}
+    if(buf.length<i+rl)break;
+    const pkt=buf.slice(0,i+rl);buf=buf.slice(i+rl);
+    if(pkt[0]>>4===3){
+     const body=pkt.slice(i);const tlen=(body[0]<<8)|body[1];
+     try{const msg=JSON.parse(new TextDecoder().decode(body.slice(2+tlen)));
+      if(msg.state)renderState(msg.state);
+      if(msg.exness)renderExness(msg.exness);
+     }catch(e){}
+    }
+   }
+  };
+  ws.onclose=()=>setTimeout(()=>mqttSubscribe(url),4000);
+  ws.onerror=()=>{try{ws.close()}catch(e){}};
+ }catch(e){setTimeout(()=>mqttSubscribe(url),5000);}
+}
 async function fresh(){try{
  const d=await(await fetch('https://api.github.com/repos/VexorHQ/gold-paper-bot/contents/dashboard.json?ref=state',{cache:'no-store',headers:{'Accept':'application/vnd.github.raw+json'}})).json();
  if(d.state)renderState(d.state); if(d.exness)renderExness(d.exness);
 }catch(e){}}
-state();setInterval(state,10000);exness();setInterval(exness,5000);controlState();setInterval(controlState,5000);tick();setInterval(tick,1000);
-fresh();setInterval(fresh,45000);
+state();setInterval(state,15000);exness();setInterval(exness,15000);controlState();setInterval(controlState,10000);tick();setInterval(tick,2000);
+coinbaseTick();
+mqttSubscribe('wss://broker.emqx.io:8084/mqtt');
+mqttSubscribe('wss://broker.hivemq.com:8884/mqtt');
+fresh();setInterval(fresh,30000);
 </script></body></html>

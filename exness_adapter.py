@@ -180,9 +180,33 @@ def write_status(c, result):
         free_margin = equity - margin
         margin_level = (equity / margin * 100) if margin > 0 else 0.0
         deals = []
+        prev_status = {}
         try:
-            hist = c.get_history()
-            raw_deals = hist[0] if isinstance(hist, tuple) else hist
+            prev_status = json.load(open(EXNESS_STATUS))
+        except Exception:
+            pass
+        # History is slow and rarely changes: reuse cached deals unless
+        # the position count changed (a close/open happened) or cache
+        # is older than 5 minutes.
+        cache_age = 9999
+        try:
+            cache_age = time.time() - os.path.getmtime(EXNESS_STATUS)
+        except Exception:
+            pass
+        if (prev_status.get("deals") is not None
+                and prev_status.get("positions") == len(positions)
+                and cache_age < 300):
+            deals = prev_status.get("deals") or []
+            hist = None
+        else:
+            try:
+                hist = c.get_history()
+            except Exception:
+                hist = None
+                deals = prev_status.get("deals") or []
+        try:
+            raw_deals = [] if hist is None else (
+                hist[0] if isinstance(hist, tuple) else hist)
             for d in raw_deals:
                 if getattr(d, "entry", "") == "OUT":
                     deals.append({"deal": d.deal, "symbol": d.symbol,
@@ -244,12 +268,27 @@ def write_status(c, result):
     with open(tmp, "w") as f:
         json.dump(status, f)
     os.replace(tmp, EXNESS_STATUS)
+    # Stream straight to the dashboard over MQTT retained: GitHub raw
+    # CDN cache + Pages made the page lag ~1 minute behind MT5.
+    try:
+        st = json.load(open(STATE))
+        snap = dict(st.get("snapshot") or {})
+        snap.pop("candles", None)
+        slim_state = {k: st.get(k) for k in
+                      ("equity", "position", "entries_today", "day")}
+        slim_state["snapshot"] = snap
+        import mqtt_control
+        mqtt_control.publish_json(
+            {"state": slim_state, "exness": status,
+             "published_at": int(time.time())})
+    except Exception:
+        pass
     return status
 
 
 def feed(c):
     """Latest Exness data -> market.json (bot signal source) + status."""
-    c.get_symbols(); c.subscribe_by_name(SYMBOL); time.sleep(2)
+    c.get_symbols(); c.subscribe_by_name(SYMBOL); time.sleep(0.3)
     def conv(cs): return [[int(x.time), x.open, x.high, x.low, x.close] for x in cs]
     m1 = conv(c.get_candles(SYMBOL, "M1", 300))
     m5 = conv(c.get_candles(SYMBOL, "M5", 288))
