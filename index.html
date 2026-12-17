@@ -452,19 +452,19 @@ function renderPosProgress(cur,pos,profit){
   const denom=move>=0?tpDist:slDist;
   const progress=denom>0?move/denom*100:0;
   const pctText=(progress>0?'+':progress<0?'−':'')+Math.abs(progress).toFixed(1).replace('.',',')+'%';
-  // Label must name the floating result explicitly, with its amount: a bare
-  // "ke TP · minus" read as if price were heading to TP while the position
-  // was actually in floating loss (spread can keep profit negative even
-  // after price moves a little toward TP).
+  // Label names the floating result + percentage only (no Rp amount, per
+  // Junes): a bare "ke TP · minus" read as if price were heading to TP
+  // while the position was actually in floating loss (spread can keep
+  // profit negative even after price moves a little toward TP).
   const lbl=$('pos-progress-lbl');
   if(profit!=null&&profit<0){
-   lbl.textContent='Floating loss −Rp'+fmtRp(Math.abs(profit))+' · '+pctText+' dari entry '+(move<0?'ke SL':'ke TP, belum impas');
+   lbl.textContent='Floating loss · '+pctText+' dari entry '+(move<0?'ke SL':'ke TP, belum impas');
    lbl.className='neg';
   }else if(profit!=null&&profit>0){
-   lbl.textContent='Floating profit +Rp'+fmtRp(profit)+' · '+pctText+' dari entry ke TP';
+   lbl.textContent='Floating profit · '+pctText+' dari entry ke TP';
    lbl.className='pos';
   }else if(profit!=null){
-   lbl.textContent='Floating impas Rp0 · '+pctText+' dari entry';
+   lbl.textContent='Floating impas · '+pctText+' dari entry';
    lbl.className='';
   }else{
    lbl.textContent=(move<0?'Floating loss':'Floating profit')+' · '+pctText+' dari entry '+(move>=0?'ke TP':'ke SL');
