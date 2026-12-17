@@ -55,6 +55,7 @@ h1{font-size:20px;margin:0;letter-spacing:-.03em;white-space:nowrap}
 .meter{height:8px;border-radius:99px;background:linear-gradient(90deg,var(--red),#39445a 50%,var(--grn));position:relative;margin:16px 0 7px}
 .meter i{position:absolute;top:50%;width:18px;height:18px;border-radius:50%;background:#fff;border:3px solid #0b0e13;transform:translate(-50%,-50%);transition:left .6s cubic-bezier(.34,1.4,.4,1);box-shadow:0 3px 12px rgba(0,0,0,.55)}
 .meterlbl{display:flex;justify-content:space-between;font-size:11px;color:var(--mut)}
+#pos-progress-lbl{flex:1;text-align:center;padding:0 6px;font-weight:600;overflow-wrap:anywhere}
 .bar{height:8px;border-radius:99px;background:rgba(255,255,255,.09);overflow:hidden;margin-top:9px}
 .bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#d9a521,var(--grn));transition:width .7s var(--ease)}
 .bar.red i{background:linear-gradient(90deg,var(--red),var(--amber))}
@@ -435,7 +436,7 @@ function renderPosProgress(cur,pos,profit){
  // (Old code mapped min->max, so a losing SELL ball slid right toward the TP label.)
  if(!pos||!pos.sl||!pos.tp||cur==null||pos.sl===pos.tp){
   $('pos-progress').style.left='50%';$('pos-entry-mark').style.display='none';
-  $('pos-progress-lbl').textContent='—';return;
+  $('pos-progress-lbl').textContent='—';$('pos-progress-lbl').className='';return;
  }
  const pct=Math.max(0,Math.min(100,(cur-pos.sl)/(pos.tp-pos.sl)*100));
  $('pos-progress').style.left=pct+'%';
@@ -451,12 +452,27 @@ function renderPosProgress(cur,pos,profit){
   const denom=move>=0?tpDist:slDist;
   const progress=denom>0?move/denom*100:0;
   const pctText=(progress>0?'+':progress<0?'−':'')+Math.abs(progress).toFixed(1).replace('.',',')+'%';
-  const minus=profit!=null?profit<0:move<0;
-  const plus=profit!=null?profit>0:move>0;
-  $('pos-progress-lbl').textContent=pctText+' dari entry '+(move>=0?'ke TP':'ke SL')+' · '+(minus?'minus':plus?'plus':'impas');
+  // Label must name the floating result explicitly, with its amount: a bare
+  // "ke TP · minus" read as if price were heading to TP while the position
+  // was actually in floating loss (spread can keep profit negative even
+  // after price moves a little toward TP).
+  const lbl=$('pos-progress-lbl');
+  if(profit!=null&&profit<0){
+   lbl.textContent='Floating loss −Rp'+fmtRp(Math.abs(profit))+' · '+pctText+' dari entry '+(move<0?'ke SL':'ke TP, belum impas');
+   lbl.className='neg';
+  }else if(profit!=null&&profit>0){
+   lbl.textContent='Floating profit +Rp'+fmtRp(profit)+' · '+pctText+' dari entry ke TP';
+   lbl.className='pos';
+  }else if(profit!=null){
+   lbl.textContent='Floating impas Rp0 · '+pctText+' dari entry';
+   lbl.className='';
+  }else{
+   lbl.textContent=(move<0?'Floating loss':'Floating profit')+' · '+pctText+' dari entry '+(move>=0?'ke TP':'ke SL');
+   lbl.className=move<0?'neg':'pos';
+  }
  }else{
   $('pos-entry-mark').style.display='none';
-  $('pos-progress-lbl').textContent='—';
+  $('pos-progress-lbl').textContent='—';$('pos-progress-lbl').className='';
  }
 }
 function renderStatus(){
