@@ -170,7 +170,8 @@ def position_detail(p):
     return {"ticket": p.ticket, "symbol": p.symbol, "type": p.type,
             "volume": p.volume, "price_open": p.price_open,
             "price_current": p.price_current, "sl": p.sl, "tp": p.tp,
-            "profit": p.profit, "margin": getattr(p, "margin", 0.0),
+            "profit": p.profit, "margin": 0.0,
+            "contract_size": getattr(p, "contract_size", 100),
             "time_open": p.time_open, "comment": p.comment}
 
 
@@ -236,7 +237,9 @@ def build_history(raw_deals):
         open_price = (sum(d.price * d.volume for d in ins) / open_vol
                       if ins and open_vol else
                       getattr(last_out, "price_position", 0) or None)
-        net_profit = round(sum(d.profit for d in outs), 2)
+        net_profit = round(sum(
+            d.profit + (getattr(d, "commission", 0) or 0)
+            + (getattr(d, "swap", 0) or 0) for d in outs), 2)
         rows.append({
             "deal": last_out.deal, "symbol": last_out.symbol,
             "position_id": position_id,
@@ -301,13 +304,22 @@ def write_status(c, result):
                 cur = tick["bid"] if pd_["type"] == "BUY" else tick["ask"]
                 sign = 1 if pd_["type"] == "BUY" else -1
                 pd_["profit"] = round(pd_["profit"] + sign * (cur - pd_["price_current"])
-                                      * pd_["volume"] * 100 * fx, 2)
+                                      * pd_["volume"] * pd_.get("contract_size", 100) * fx, 2)
                 pd_["price_current"] = cur
         floating = sum(pd_["profit"] for pd_ in pos_detail)
-        equity = acc.account.balance + acc.account.credit + floating
+        # Server equity is truth (includes swap/commission); only apply
+        # the tick-alignment delta on top of it.
+        server_floating = sum(p.profit for p in positions)
+        equity = acc.equity + (floating - server_floating)
+        if leverage and fx:
+            for pd_ in pos_detail:
+                pd_["margin"] = round(pd_["volume"] * pd_.get("contract_size", 100)
+                                       * pd_["price_current"] * fx / leverage, 2)
+            margin = sum(pd_["margin"] for pd_ in pos_detail)
         free_margin = equity - margin
         margin_level = (equity / margin * 100) if margin > 0 else 0.0
         deals = []
+        hist_stats = None
         prev_status = {}
         try:
             prev_status = json.load(open(EXNESS_STATUS))
@@ -326,6 +338,7 @@ def write_status(c, result):
         prev_tickets = sorted(d.get("ticket") for d in prev_status.get("positions_detail") or [])
         cur_tickets = sorted(p.ticket for p in positions)
         if (prev_deals
+                and prev_status.get("history_stats")
                 and all("net_profit" in d for d in prev_deals)
                 and prev_status.get("positions") == len(positions)
                 and prev_tickets == cur_tickets
@@ -337,7 +350,14 @@ def write_status(c, result):
         if hist is not None:
             try:
                 raw_deals = hist[0] if isinstance(hist, tuple) else hist
-                fetched = build_history(raw_deals)[-100:]
+                all_rows = build_history(raw_deals)
+                fetched = all_rows[-100:]
+                hist_stats = {
+                    "count": len(all_rows),
+                    "total_profit": round(sum(r["net_profit"] for r in all_rows), 2),
+                    "wins": sum(1 for r in all_rows if r["net_profit"] > 0),
+                    "losses": sum(1 for r in all_rows if r["net_profit"] < 0),
+                }
                 # An empty/failed fetch must never wipe a good cache.
                 if fetched:
                     deals = fetched
@@ -367,8 +387,10 @@ def write_status(c, result):
             "positions": len(positions),
             "positions_detail": pos_detail,
             "deals": deals,
-            "history_total_profit": round(
-                sum(d.get("net_profit", d.get("profit", 0)) for d in deals), 2),
+            "history_total_profit": (hist_stats or prev_status.get("history_stats") or {}).get(
+                "total_profit",
+                round(sum(d.get("net_profit", d.get("profit", 0)) for d in deals), 2)),
+            "history_stats": hist_stats or prev_status.get("history_stats"),
             "deals_fetched_at": deals_fetched_at,
             "tick": tick,
             "last_sync": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -582,6 +604,22 @@ def main():
     t0 = time.time(); timing = {}
     c = connect(); timing["connect"] = round(time.time() - t0, 2)
     try:
+        return _main(c, mode, t0, timing)
+    except Exception as e:
+        try:
+            write_status(c, {"mode": mode, "events": ["error: %s" % str(e)[:200]]})
+        except Exception:
+            pass
+        print(json.dumps({"mode": mode, "error": str(e)[:300]}))
+        return 1
+    finally:
+        try:
+            c.logout()
+        except Exception:
+            pass
+
+def _main(c, mode, t0, timing):
+    try:
         c.init_trading()
     except Exception as e:
         print("init_trading:", e)
@@ -589,30 +627,38 @@ def main():
     if mode == "all":
         import subprocess
         f = feed(c); timing["feed"] = round(time.time() - t0, 2)
-        bot = subprocess.run([sys.executable, os.path.join(HERE, "bot.py")],
-                             capture_output=True, text=True, timeout=60)
+        try:
+            bot = subprocess.run([sys.executable, os.path.join(HERE, "bot.py")],
+                                 capture_output=True, text=True, timeout=60)
+            bot_out = (bot.stdout or "").strip()[-300:]
+            if bot.returncode != 0:
+                bot_out = "BOT ERROR rc=%s %s" % (
+                    bot.returncode, (bot.stderr or bot.stdout or "")[-300:])
+        except Exception as e:
+            bot_out = "BOT ERROR %s" % e
         timing["bot"] = round(time.time() - t0, 2)
         result = sync(c); timing["sync"] = round(time.time() - t0, 2)
-        result["feed"] = f; result["bot"] = bot.stdout.strip()[-300:]
-        result["status"] = write_status(c, result)
+        result["feed"] = f; result["bot"] = bot_out
+        stt = write_status(c, result)
         timing["status"] = round(time.time() - t0, 2)
-        result["timing_s"] = timing
-        print(json.dumps(result, default=str))
+        print(json.dumps({"mode": result.get("mode"),
+                          "events": result.get("events", []),
+                          "bot": result.get("bot"),
+                          "balance": stt.get("balance"),
+                          "equity": stt.get("equity"),
+                          "positions": stt.get("positions"),
+                          "timing_s": timing}, default=str))
     elif mode == "feed":
         result = feed(c); write_status(c, {"mode": "feed", "events": ["data Exness terbaru"]})
         print(json.dumps(result, default=str))
     elif mode == "sync":
         result = sync(c)
-        result["status"] = write_status(c, result)
+        write_status(c, result)
         print(json.dumps(result, default=str))
     else:
         result = {"mode": "dry", **info(c)}
         write_status(c, {"mode": "dry", "events": ["dry-run connected"]})
         print(json.dumps(result, default=str))
-    try:
-        c.logout()
-    except Exception:
-        pass
     return 0
 
 

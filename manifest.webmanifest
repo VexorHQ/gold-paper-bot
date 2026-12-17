@@ -1,1 +1,27 @@
-{"background_color":"#0b0e13","description":"Dashboard bot scalping XAUUSD demo Exness MT5 realtime","display":"standalone","icons":[{"purpose":"any","sizes":"192x192","src":"icons/icon-192.png","type":"image/png"},{"purpose":"any maskable","sizes":"512x512","src":"icons/icon-512.png","type":"image/png"}],"lang":"id","name":"Gold Scalper","orientation":"portrait","scope":"./","short_name":"Gold Scalper","start_url":"./?source=pwa","theme_color":"#0b0e13"}
+{
+  "background_color": "#07090e",
+  "description": "Dashboard bot scalping XAUUSD demo Exness MT5 realtime",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "icons/icon-192.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any maskable",
+      "sizes": "512x512",
+      "src": "icons/icon-512.png",
+      "type": "image/png"
+    }
+  ],
+  "lang": "id",
+  "name": "Gold Scalper",
+  "orientation": "portrait",
+  "scope": "./",
+  "short_name": "Gold Scalper",
+  "start_url": "./?source=pwa",
+  "theme_color": "#07090e",
+  "id": "./"
+}

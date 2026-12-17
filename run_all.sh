@@ -5,7 +5,7 @@ set -u
 cd ~/workspace/gold-paper-bot || exit 1
 exec 9>.run_all.lock
 flock -n 9 || { echo "already running"; exit 0; }
-git checkout -q -- control.json 2>/dev/null || true
+# NEVER reset control.json: that resurrected START after a dashboard STOP.
 # git pull every cycle was seconds of lag; MQTT control is primary.
 if [ ! -f .last_pull ] || [ $(( $(date +%s) - $(stat -c %Y .last_pull) )) -gt 120 ]; then
   timeout 20 git pull --ff-only -q 2>/dev/null || true
@@ -14,7 +14,7 @@ fi
 T_START=$(date +%s)
 # Control read in parallel with the adapter (bot reads control.json
 # seconds later); serially it added ~3-10s of lag every cycle.
-timeout 15 python3 mqtt_control.py sync >/dev/null 2>&1 &
+timeout 15 python3 mqtt_control.py sync >/dev/null 2>&1 9>&- &
 CONTROL_PID=$!
 if ! (exec 3<>/dev/tcp/127.0.0.1/18080) 2>/dev/null; then
   nohup python3 ~/workspace/mt5-exness/proxy_fwd.py > ~/workspace/mt5-exness/proxy_fwd.log 2>&1 9>&- &
@@ -24,12 +24,14 @@ fi
 if ! pgrep -f "mt5_stream.py" >/dev/null 2>&1; then
   nohup .venv/bin/python mt5_stream.py >> .stream.log 2>&1 9>&- &
 fi
-EXNESS_LIVE_ORDERS=1 timeout 60 .venv/bin/python exness_adapter.py all >> .adapter.log 2>&1 || python3 bot.py
+# No paper-only fallback on adapter failure: opening paper without
+# MT5 mirror desyncs bot vs demo. Next cycle retries.
+EXNESS_LIVE_ORDERS=1 timeout 60 .venv/bin/python exness_adapter.py all >> .adapter.log 2>&1 || echo "$(date -u +%FT%TZ) adapter failed rc=$?" >> .adapter.log
 wait $CONTROL_PID 2>/dev/null || true
 echo "$(date -u +%FT%TZ) total_s=$(( $(date +%s) - T_START ))" >> .timing.log
 tail -n 200 .timing.log > .timing.tmp && mv .timing.tmp .timing.log
-tail -n 50 .adapter.log > .adapter.tmp && mv .adapter.tmp .adapter.log
-python3 -c "import json;json.dump({'state':json.load(open('state.json')),'exness':json.load(open('exness.json'))},open('dashboard.json','w'))" 2>/dev/null || true
+tail -c 200000 .adapter.log > .adapter.tmp && mv .adapter.tmp .adapter.log
+python3 -c "import json,os;json.dump({'state':json.load(open('state.json')),'exness':json.load(open('exness.json'))},open('dashboard.json.tmp','w'));os.replace('dashboard.json.tmp','dashboard.json')" 2>/dev/null || true
 # Publish state to the `state` branch only: committing state to main every
 # ~30s saturates GitHub Pages builds and the dashboard code never deploys.
 WT=~/workspace/gold-paper-bot-state
@@ -38,7 +40,6 @@ WT=~/workspace/gold-paper-bot-state
 if [ -f .last_publish ] && [ $(( $(date +%s) - $(stat -c %Y .last_publish) )) -lt 60 ]; then
   exit 0
 fi
-touch .last_publish
 if [ ! -d "$WT/.git" ] && [ ! -f "$WT/.git" ]; then
   git fetch -q origin state 2>/dev/null || true
   git worktree add -q "$WT" state 2>/dev/null || git worktree add -q -b state "$WT" origin/state 2>/dev/null || true
@@ -51,6 +52,10 @@ if [ -d "$WT" ]; then
     git -C "$WT" add state.json exness.json dashboard.json
     git -C "$WT" -c user.name=VexorHQ -c user.email=vexordev@proton.me commit -qm "gold scalper state" || true
     git -C "$WT" pull --rebase -q 2>/dev/null || true
-    git -C "$WT" push -q origin state 2>/dev/null || git -C "$WT" push -q origin state || true
+    if git -C "$WT" push -q origin state 2>/dev/null || git -C "$WT" push -q origin state; then
+      touch .last_publish
+    fi
+  else
+    touch .last_publish
   fi
 fi

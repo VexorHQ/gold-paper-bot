@@ -1,5 +1,5 @@
 // Gold Scalper PWA — app shell only. Live MT5 data is never cached.
-const CACHE = 'gold-scalper-shell-v15';
+const CACHE = 'gold-scalper-shell-v16';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -15,15 +15,14 @@ self.addEventListener('fetch', (e) => {
   if (url.pathname.endsWith('.json')) return; // state/exness/market: network only
   // Page: network-first so dashboard updates land immediately, cache only as offline fallback.
   if (e.request.mode === 'navigate') {
-    e.respondWith(fetch(e.request).then((r) => {
-      const copy = r.clone();
-      caches.open(CACHE).then((c) => c.put('./index.html', copy));
+    e.respondWith(fetch(e.request,{cache:'no-cache'}).then((r) => {
+      if(r.ok){const copy = r.clone();caches.open(CACHE).then((c) => c.put('./index.html', copy));}
       return r;
     }).catch(() => caches.match('./index.html')));
     return;
   }
   e.respondWith(caches.match(e.request).then((hit) => {
-    const net = fetch(e.request).then((r) => { const c = r.clone(); caches.open(CACHE).then((ch) => ch.put(e.request, c)); return r; }).catch(() => hit);
+    const net = fetch(e.request,{cache:'no-cache'}).then((r) => { if(r.ok){const c = r.clone(); caches.open(CACHE).then((ch) => ch.put(e.request, c));} return r; }).catch(() => hit);
     return hit || net;
   }));
 });

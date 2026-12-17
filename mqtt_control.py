@@ -29,6 +29,12 @@ def _rl(n):
 def _str(s):
     b = s.encode(); return struct.pack(">H", len(b)) + b
 
+def atomic_json(path, data, indent=None):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=indent)
+    os.replace(tmp, path)
+
 def _packet(ptype, payload):
     return bytes([ptype]) + _rl(len(payload)) + payload
 
@@ -212,8 +218,8 @@ if __name__ == "__main__":
                     cur = {}
                     try: cur = json.load(open(lp))
                     except Exception: pass
-                    if ts >= int(cur.get("ts") or 0) and cur.get("lot") != lot:
-                        json.dump({"lot": lot, "ts": ts}, open(lp, "w"))
+                    if ts >= int(cur.get("ts") or 0):
+                        atomic_json(lp, {"lot": lot, "ts": ts})
             except Exception:
                 pass
         _lot_thread = _TPE(max_workers=1).submit(_lot_sync)
@@ -239,10 +245,14 @@ if __name__ == "__main__":
                 try: _lot_thread.result(timeout=8)
                 except Exception: pass
                 sys.exit(0)
-            if cur.get("enabled") is not enabled:
-                json.dump({"enabled": enabled, "updated_by": "dashboard-mqtt",
-                           "broker": host, "ts": int(time.time())},
-                          open(cpath, "w"), indent=2)
+            # Always advance ts, even when enabled is unchanged: otherwise
+            # an older opposite retained command from another broker can
+            # pass the guard later and flip START/STOP back.
+            atomic_json(cpath, {"enabled": enabled,
+                                "updated_by": "dashboard-mqtt",
+                                "broker": host,
+                                "ts": max(retained_ts, int(time.time()))},
+                        indent=2)
             print(json.dumps({"ok": True, "value": val, "broker": host}))
         else:
             print(json.dumps({"ok": True, "value": val, "broker": host, "note": "no retained control"}))

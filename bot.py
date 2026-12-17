@@ -172,11 +172,13 @@ def lot_setting():
 def bot_enabled():
     if os.path.exists(PAUSE):
         return False
+    if not os.path.exists(CONTROL):
+        return True
     try:
         with open(CONTROL) as f:
             return bool(json.load(f).get("enabled", True))
     except Exception:
-        return True
+        return False  # corrupt control must never override a STOP
 
 def in_session_ts(ts):
     """Entry session 07-20 UTC (14:00-03:00 WIB). Backtest PAXG 45d:
@@ -224,7 +226,7 @@ def trend_at(m5, t, cl):
 
 def close_position(st, events, exit_px, reason, when_ts):
     pos = st["position"]; d = 1 if pos["side"] == "long" else -1
-    pnl = ((exit_px - pos["entry"]) * d - SPREAD/2) * pos["units"] * FX
+    pnl = ((exit_px - pos["entry"]) * d - SPREAD/2) * pos["units"] * float(pos.get("fx_usdidr") or FX)
     st["equity"] += pnl
     st["trades"].append({**pos, "exit": exit_px, "reason": reason,
                          "pnl": round(pnl, 2),
@@ -296,7 +298,7 @@ def process(st, cs, price, now_ts, m5=()):
             # Analyze direction first; indicator vote is authoritative.
             sig = _vd
         if (sig != "none" and not st["position"]
-                and a[i] > 0 and bot_enabled() and margin_ok(cl)):
+                and a[i] > 0 and bot_enabled() and margin_ok(cl) and SOURCE.startswith("Exness")):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
             dist = 2.0 * a[i]  # wider SL: 1.5xATR was noise-stopped 6/7
@@ -307,35 +309,12 @@ def process(st, cs, price, now_ts, m5=()):
             st["position"] = {"side": sig, "entry": entry,
                               "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
                               "risk_dist": dist, "units": units, "be": False,
-                              "opened": bar_end, "vote_score": _vs,
+                              "opened": bar_end, "vote_score": _vs, "fx_usdidr": FX,
                               "opened_iso": datetime.fromtimestamp(bar_end, timezone.utc).isoformat()}
             st["entries_today"] += 1
             events.append(f"opened {sig} @ {entry:.2f} sl {entry-d*dist:.2f} tp {entry+d*1.5*dist:.2f}")
     if cs:
         st["last_bar"] = cs[-1][0]
-    # --- OPEN ON START (aggressive demo, Junes 17 Dec 2026) ---
-    # Whenever bot is START/enabled and flat with fresh data, open a
-    # position immediately in the all-indicator vote direction.
-    # SL/TP kept exactly: SL 1.5xATR, TP RR1.5.
-    ind_dir, ind_score, ind_detail = indicator_vote(cs, m5) if len(cs) >= 60 else ("long", 0, {})
-    st["_indicators"] = ind_detail
-    daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
-    fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60
-    rsi_ok = True  # RSI is analyzed in the vote, not an entry blocker
-    if (not st["position"] and bot_enabled() and fresh and margin_ok(price) and a[-1] > 0):
-        d = 1 if ind_dir == "long" else -1
-        entry = price + d * SPREAD / 2
-        dist = 2.0 * a[-1]
-        units = lot_setting() * 100.0
-        st["position"] = {"side": ind_dir, "entry": entry,
-                          "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
-                          "risk_dist": dist, "units": units, "be": False,
-                          "opened": int(now_ts),
-                          "opened_iso": datetime.fromtimestamp(now_ts, timezone.utc).isoformat(),
-                          "vote_score": ind_score}
-        st["entries_today"] += 1
-        signal = ind_dir
-        events.append(f"opened {ind_dir} @ {entry:.2f} sl {entry-d*dist:.2f} tp {entry+d*1.5*dist:.2f} vote {ind_score:+d}")
     # --- final live-price check (between bars) ---
     pos = st["position"]
     if pos:
@@ -346,11 +325,34 @@ def process(st, cs, price, now_ts, m5=()):
             close_position(st, events, pos["tp"], "TP", now_ts)
         elif now_ts - pos["opened"] >= TIME_EXIT_SEC:
             close_position(st, events, price, "time", now_ts)
+    # --- OPEN ON START (aggressive demo, Junes 17 Dec 2026) ---
+    # Whenever bot is START/enabled and flat with fresh data, open a
+    # position immediately in the all-indicator vote direction.
+    # SL/TP kept exactly: SL 1.5xATR, TP RR1.5.
+    ind_dir, ind_score, ind_detail = indicator_vote(cs, m5) if len(cs) >= 60 else ("long", 0, {})
+    st["_indicators"] = ind_detail
+    daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
+    fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60
+    rsi_ok = True  # RSI is analyzed in the vote, not an entry blocker
+    if (not st["position"] and bot_enabled() and fresh and margin_ok(price) and a[-1] > 0 and SOURCE.startswith("Exness")):
+        d = 1 if ind_dir == "long" else -1
+        entry = price + d * SPREAD / 2
+        dist = 2.0 * a[-1]
+        units = lot_setting() * 100.0
+        st["position"] = {"side": ind_dir, "entry": entry,
+                          "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
+                          "risk_dist": dist, "units": units, "be": False,
+                          "opened": int(now_ts),
+                          "opened_iso": datetime.fromtimestamp(now_ts, timezone.utc).isoformat(),
+                          "vote_score": ind_score, "fx_usdidr": FX}
+        st["entries_today"] += 1
+        signal = ind_dir
+        events.append(f"opened {ind_dir} @ {entry:.2f} sl {entry-d*dist:.2f} tp {entry+d*1.5*dist:.2f} vote {ind_score:+d}")
     # Always-open demo: no halt close/entry block. SL/TP/time-exit remain.
     floating = 0.0
     if st["position"]:
         p = st["position"]; d = 1 if p["side"] == "long" else -1
-        floating = ((price - p["entry"]) * d - SPREAD/2) * p["units"] * FX
+        floating = ((price - p["entry"]) * d - SPREAD/2) * p["units"] * float(p.get("fx_usdidr") or FX)
     now = datetime.fromtimestamp(now_ts, timezone.utc)
     st["snapshot"] = {
         "time": now.isoformat(), "price": price,
@@ -402,7 +404,7 @@ def main():
         st["entries_today"] = 0
     # USDIDR for IDR sizing/PnL (cache fallback in state)
     try:
-        FX = float(fetch("https://open.er-api.com/v6/latest/USD")["rates"]["IDR"])
+        FX = float(json.load(open(EXNESS)).get("fx_usdidr_mt5") or 0) or float(st.get("fx_usdidr", 16700.0))
         st["fx_usdidr"] = FX
     except Exception:
         FX = float(st.get("fx_usdidr", 16700.0))

@@ -79,7 +79,7 @@ def control_listener():
             ws.send(mq._packet(0x82, struct.pack(">H", 3)
                                + mq._str(mq.TOPIC) + b"\x00"
                                + mq._str(mq.LOT_TOPIC) + b"\x00"))
-            ws.sock.settimeout(40)
+            ws.sock.settimeout(5)  # wake often so PINGREQ goes out before keepalive 30s
             buf = b""
             last_ping = time.time()
             while True:
@@ -88,10 +88,15 @@ def control_listener():
                     last_ping = time.time()
                 try:
                     buf += ws.recv()
+                except TimeoutError:
+                    continue  # idle wake: loop sends PINGREQ
                 except Exception:
-                    if time.time() - last_ping > 35:
-                        raise
-                    continue
+                    # socket.timeout is TimeoutError on py3.10+; other
+                    # errors are real drops -> reconnect without the
+                    # old 40s silent gap.
+                    if "timed out" in str(sys.exc_info()[1]):
+                        continue
+                    raise
                 while len(buf) >= 2:
                     mult, rl, i = 1, 0, 1
                     while i < len(buf):
@@ -118,9 +123,10 @@ def control_listener():
                         try: cur = json.load(open(cpath))
                         except Exception: pass
                         if ts >= int(cur.get("ts") or 0):
-                            json.dump({"enabled": parts[0] == "start",
-                                       "updated_by": "dashboard-mqtt-live",
-                                       "ts": ts}, open(cpath, "w"), indent=2)
+                            mq.atomic_json(cpath,
+                                {"enabled": parts[0] == "start",
+                                 "updated_by": "dashboard-mqtt-live",
+                                 "ts": ts}, indent=2)
                             log("control live:", parts[0])
                     elif topic == mq.LOT_TOPIC:
                         try:
@@ -133,7 +139,7 @@ def control_listener():
                             try: cur = json.load(open(lpath))
                             except Exception: pass
                             if ts >= int(cur.get("ts") or 0):
-                                json.dump({"lot": lot, "ts": ts}, open(lpath, "w"))
+                                mq.atomic_json(lpath, {"lot": lot, "ts": ts})
                                 log("lot live:", lot)
         except Exception as e:
             log("control listener reconnect:", e)
@@ -148,6 +154,7 @@ def main():
     stats = {"ticks": 0, "published": 0, "started": int(time.time()),
              "last_tick_ms": 0, "last_bid": None, "last_ask": None}
     seq = [0]
+    tick_lock = threading.Lock()
     last_sent = [0.0, None, None]  # time, bid, ask
     pending = [None]  # newest tick held by the 50ms coalesce window
     pending_timer = [None]
@@ -159,11 +166,16 @@ def main():
                        "updated": int(time.time())}, f)
         os.replace(tmp, STATUS)
 
-    def on_tick(t):
+    def on_tick(t, _flush=False):
         if getattr(t, "symbol", "") != SYMBOL:
             return
+        with tick_lock:
+            _on_tick_locked(t, _flush)
+
+    def _on_tick_locked(t, _flush=False):
         now = time.time()
-        stats["ticks"] += 1
+        if not _flush:
+            stats["ticks"] += 1
         stats["last_tick_ms"] = int(now * 1000)
         stats["last_bid"], stats["last_ask"] = t.bid, t.ask
         # Forward every distinct tick; coalesce bursts <50ms to the
@@ -178,7 +190,7 @@ def main():
                     pt, pending[0] = pending[0], None
                     if pt is not None:
                         last_sent[0] = 0.0
-                        on_tick(pt)
+                        on_tick(pt, _flush=True)
                 pending_timer[0] = threading.Timer(0.06, _flush)
                 pending_timer[0].daemon = True
                 pending_timer[0].start()
@@ -214,7 +226,6 @@ def main():
                 # dashboard shows the MT5 price instantly.
                 if time.time() - last_retain > 10 and stats["last_bid"]:
                     last_retain = time.time()
-                    seq[0] += 1
                     pub.publish(mq.TICK_TOPIC, json.dumps({
                         "bid": stats["last_bid"], "ask": stats["last_ask"],
                         "spread": round(stats["last_ask"] - stats["last_bid"], 3),
