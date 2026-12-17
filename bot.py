@@ -31,9 +31,9 @@ RISK_PCT = 0.005
 MAX_ENTRIES = 50
 HALT_PCT = 0.10
 VOTE_MIN = 2          # loosened 17 Dec: was 6/16, waited too long
-SL_COOLDOWN_SEC = 180  # 17 Dec: 60s re-entry revenge-traded; 3m jeda
-EXT_MAX_ATR = 1.2      # anti-chase: jangan entry harga sudah jauh dari EMA20
-TIME_EXIT_SEC = 20*60  # scalping: trade basi 20m ditutup, bukan 45m
+SL_COOLDOWN_SEC = 300  # backtest 17 Dec eve: cooldown 5m best of 3/5/10/15
+EXT_MAX_ATR = 0.8      # anti-chase; backtest PAXG 45d: 0.8 >> 1.2 both halves
+TIME_EXIT_SEC = 60*60  # backtest: 20m time-exit cut winners; 60m best balance
 RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 
@@ -180,6 +180,26 @@ def bot_enabled():
     except Exception:
         return True
 
+def in_session_ts(ts):
+    """Entry session 07-20 UTC (14:00-03:00 WIB). Backtest PAXG 45d:
+    session filter was the single biggest loss reducer."""
+    h = datetime.fromtimestamp(ts, timezone.utc).hour
+    return 7 <= h < 20
+
+def margin_ok(price):
+    """Skip entry if estimated MT5 margin exceeds free margin, so paper
+    never opens a position the demo cannot mirror (lot 0.05 needs
+    ~Rp3.4jt margin). Missing/stale data = allow (old behaviour)."""
+    try:
+        ex = json.load(open(EXNESS))
+        if time.time() - datetime.fromisoformat(ex["last_sync"].replace("Z","+00:00")).timestamp() > 300:
+            return True
+        lev = float(ex.get("leverage") or 100)
+        need = lot_setting() * 100 * price * FX / lev
+        return need <= float(ex.get("free_margin", 1e18))
+    except Exception:
+        return True
+
 def load_state():
     if os.path.exists(STATE):
         with open(STATE) as f: return json.load(f)
@@ -280,7 +300,7 @@ def process(st, cs, price, now_ts, m5=()):
                 sig = "none"  # anti-chase: harga sudah lari dari EMA20
         if (sig != "none" and not st["position"]
                 and st["entries_today"] < MAX_ENTRIES and daily_pnl_pct > -HALT_PCT
-                and a[i] > 0 and bot_enabled() and bar_end >= st.get("cooldown_until",0)):
+                and a[i] > 0 and bot_enabled() and in_session_ts(bar_end) and margin_ok(cl) and bar_end >= st.get("cooldown_until",0)):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
             dist = 2.0 * a[i]  # wider SL: 1.5xATR was noise-stopped 6/7
@@ -307,7 +327,7 @@ def process(st, cs, price, now_ts, m5=()):
     fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60
     extended = a[-1] > 0 and abs(price - e20[-1]) > EXT_MAX_ATR * a[-1]
     rsi_ok = (RSI_LONG_MIN <= r[-1] < RSI_LONG_MAX) if ind_dir == "long" else (RSI_SHORT_MIN < r[-1] <= RSI_SHORT_MAX)
-    if (not st["position"] and bot_enabled() and fresh and a[-1] > 0 and not extended and rsi_ok
+    if (not st["position"] and bot_enabled() and fresh and in_session_ts(now_ts) and margin_ok(price) and a[-1] > 0 and not extended and rsi_ok
             and abs(ind_score) >= VOTE_MIN and now_ts >= st.get("cooldown_until",0)
             and st["entries_today"] < MAX_ENTRIES and daily_pnl_pct > -HALT_PCT):
         d = 1 if ind_dir == "long" else -1
@@ -369,7 +389,7 @@ def process(st, cs, price, now_ts, m5=()):
       ("pause","Bot START (tidak di-stop)",not sn["paused"]),
       ("halt","Belum kena halt katastrofe 10%",not sn["halted"]),
       ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} (gate |score|>={VOTE_MIN})",abs(ind.get('score',0))>=VOTE_MIN),
-      ("sltp","SL 2×ATR + TP RR 1,5 + time-exit 20m, anti-chase EMA20",True),
+      ("sltp","SL 2×ATR + TP RR 1,5 + time-exit 60m, anti-chase 0,8×ATR, sesi 14-03 WIB",True),
       ("posisi","Posisi terbuka" if st["position"] else "Flat — buka posisi saat START/run berikut",True),
       ("kuota",f"Kuota entry hari ini ({st['entries_today']}/{MAX_ENTRIES})",st["entries_today"]<MAX_ENTRIES),
     ]
