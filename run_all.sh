@@ -21,6 +21,7 @@ if [ ! -d "$WT/.git" ] && [ ! -f "$WT/.git" ]; then
 fi
 if [ -d "$WT" ]; then
   git -C "$WT" checkout -q state 2>/dev/null || git -C "$WT" checkout -q -B state 2>/dev/null || true
+  git -C "$WT" branch -q --set-upstream-to=origin/state state 2>/dev/null || true
   cp state.json exness.json dashboard.json "$WT"/ 2>/dev/null || true
   if ! git -C "$WT" diff --quiet -- state.json exness.json dashboard.json; then
     git -C "$WT" add state.json exness.json dashboard.json

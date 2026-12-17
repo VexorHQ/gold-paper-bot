@@ -3,3 +3,6 @@
 __pycache__/
 .run_all.lock
 market.json
+state.json
+exness.json
+dashboard.json
