@@ -2,134 +2,122 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Gold Scalper — Paper Bot XAUUSD</title>
 <style>
-body{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#0d1117;color:#e6edf3}
-.wrap{max-width:860px;margin:0 auto;padding:16px}
-h1{font-size:20px;margin:4px 0}.sub{color:#8b949e;font-size:13px}
-.price{font-size:42px;font-weight:700;margin:10px 0 2px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
-.card{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:12px}
-.card .k{color:#8b949e;font-size:12px}.card .v{font-size:20px;font-weight:600;margin-top:2px}
-.pos{color:#3fb950}.neg{color:#f85149}
-.tv-wrap{height:480px;margin-top:12px;background:#161b22;border:1px solid #30363d;border-radius:12px;overflow:hidden}
-.tv-wrap .tradingview-widget-container,.tv-wrap #tv_chart{height:100%;width:100%}
-@media(max-width:600px){.tv-wrap{height:420px}.price{font-size:36px}}
-table{width:100%;border-collapse:collapse;font-size:13px}
-td,th{padding:6px 4px;border-bottom:1px solid #21262d;text-align:right}
-td:first-child,th:first-child{text-align:left}
-.badge{display:inline-block;padding:2px 10px;border-radius:99px;background:#1f6feb;font-size:12px}
-.warn{color:#d29922;font-size:12px;margin-top:14px;line-height:1.5}
-a{color:#58a6ff}
-</style></head><body><div class="wrap">
-<h1>Gold Scalper <span class="badge">PAPER</span></h1>
-<div class="sub">Bot scalping XAUUSD · chart live TradingView (OANDA:XAUUSD) · strategi sama dengan EA MT5 v1.01 · tanpa uang nyata</div>
-<div class="price" id="price">—</div>
-<div class="sub" id="updated">memuat harga bot…</div>
-<div class="tv-wrap">
- <iframe id="tv_chart" title="Chart XAUUSD TradingView"
-  src="https://www.tradingview.com/widgetembed/?symbol=OANDA%3AXAUUSD&amp;interval=1&amp;hidesidetoolbar=1&amp;symboledit=0&amp;saveimage=0&amp;toolbarbg=161b22&amp;studies%5B%5D=RSI%40tv-basicstudies&amp;theme=dark&amp;style=1&amp;timezone=Asia%2FJakarta&amp;locale=id"
-  style="width:100%;height:100%;border:0;display:block" allowfullscreen></iframe>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#0b0e13;color:#f2f4f7;font-variant-numeric:tabular-nums}
+.layout{display:flex;min-height:100vh}
+aside{width:220px;flex:none;background:#10141c;border-right:1px solid #232a36;padding:20px 16px}
+.logo{font-size:19px;font-weight:800}.logo span{color:#e8b93e}
+.nav{margin-top:22px;display:grid;gap:6px}.nav a{color:#c7cfdb;text-decoration:none;padding:11px 12px;border-radius:10px;font-size:14px;display:flex;gap:9px;align-items:center;min-height:44px}
+.nav a.on{background:#1a2130;color:#fff}.nav svg{width:17px;height:17px;stroke:#e8b93e;fill:none;stroke-width:2}
+main{flex:1;min-width:0;padding:18px;max-width:980px;margin:0 auto;width:100%}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+h1{font-size:21px;margin:0}.badge{background:#e8b93e;color:#14100a;font-weight:800;font-size:11px;padding:3px 9px;border-radius:99px;vertical-align:2px}
+.sub{color:#93a0b4;font-size:13px;line-height:1.5}
+.q3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+.card{background:#131922;border:1px solid #232a36;border-radius:14px;padding:14px}
+.q3 .k{color:#93a0b4;font-size:12px}.q3 .v{font-size:17px;font-weight:700;margin-top:4px;line-height:1.35}
+.ok{color:#3fb950}.bad{color:#f0a13e}.neg{color:#f85149}.pos{color:#3fb950}
+.price{font-size:44px;font-weight:800;letter-spacing:-.5px}
+.tv{height:460px;background:#131922;border:1px solid #232a36;border-radius:14px;overflow:hidden;margin-top:12px}
+.tv iframe{width:100%;height:100%;border:0;display:block}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.grid .k{color:#93a0b4;font-size:12px}.grid .v{font-size:20px;font-weight:700;margin-top:3px}
+.check{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:7px;font-size:14px}
+.check li{display:flex;gap:9px;align-items:center}
+.dot{width:20px;height:20px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800}
+.dot.y{background:#12351f;color:#3fb950}.dot.n{background:#3a2a10;color:#f0a13e}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;border-bottom:1px solid #1e2634;text-align:right}td:first-child,th:first-child{text-align:left}
+.warn{color:#93a0b4;font-size:12px;line-height:1.6;margin-top:14px}
+@media(max-width:760px){aside{display:none}main{padding:14px}.q3{grid-template-columns:1fr}.price{font-size:38px}.tv{height:420px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body><div class="layout">
+<aside><div class="logo">Gold <span>Scalper</span></div>
+<nav class="nav">
+<a class="on" href="#"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 4"/></svg>Dashboard</a>
+<a href="#status"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Status bot</a>
+<a href="#riwayat"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Riwayat</a>
+</nav><p class="sub" style="margin-top:20px">PAPER · proxy PAXG<br>Tanpa uang nyata</p></aside>
+<main>
+<div class="top"><h1>Gold Scalper <span class="badge">PAPER</span></h1><div class="sub" id="clock">— WIB</div></div>
+<div class="sub">Bot scalping XAUUSD · chart TradingView live · strategi EA MT5 · sesi 14.00–03.00 WIB</div>
+
+<div class="q3">
+<div class="card"><div class="k">1 · Bot jalan?</div><div class="v" id="q-bot">Memuat…</div><div class="sub" id="q-age"></div></div>
+<div class="card"><div class="k">2 · Posisi / halt?</div><div class="v" id="q-pos">—</div><div class="sub" id="q-halt"></div></div>
+<div class="card"><div class="k">3 · Kenapa belum entry?</div><div class="v" id="q-why" style="font-size:15px">—</div></div>
 </div>
-<div class="sub" style="margin-top:6px">Chart: TradingView · OANDA:XAUUSD · candle 1 menit · bergerak live tanpa refresh.
-<a href="https://www.tradingview.com/symbols/XAUUSD/" target="_blank" rel="noopener">Buka di TradingView</a></div>
+
+<div class="price" id="price">—</div>
+<div class="sub" id="updated">Harga bot (proxy PAXG) menghubungkan…</div>
+
+<div class="tv"><iframe title="Chart XAUUSD TradingView" allowfullscreen
+ src="https://www.tradingview.com/widgetembed/?symbol=OANDA%3AXAUUSD&amp;interval=1&amp;hidesidetoolbar=1&amp;symboledit=0&amp;saveimage=0&amp;toolbarbg=131922&amp;studies%5B%5D=RSI%40tv-basicstudies&amp;theme=dark&amp;style=1&amp;timezone=Asia%2FJakarta&amp;locale=id"></iframe></div>
+<div class="sub" style="margin-top:6px">Chart: TradingView · OANDA:XAUUSD · 1 menit · live tanpa refresh. Harga bot di atas proxy PAXG, bisa beda tipis.</div>
+
 <div class="grid">
 <div class="card"><div class="k">Equity paper (modal $1.000)</div><div class="v" id="equity">—</div></div>
-<div class="card"><div class="k">Floating P/L</div><div class="v" id="floating">—</div></div>
-<div class="card"><div class="k">Posisi</div><div class="v" id="position">—</div></div>
+<div class="card"><div class="k">P&amp;L hari ini</div><div class="v" id="daypnl">—</div></div>
+<div class="card"><div class="k">Posisi aktif</div><div class="v" id="position" style="font-size:15px">—</div></div>
 <div class="card"><div class="k">Tren M5 · RSI M1 · ATR</div><div class="v" id="indicators" style="font-size:16px">—</div></div>
 </div>
-<div class="card"><div class="k">Riwayat trade</div><div id="trades">Belum ada trade.</div></div>
-<p class="warn">Chart di atas harga XAUUSD asli dari TradingView (feed OANDA). Bot paper sendiri masih membaca proxy PAXG-USD Coinbase untuk sinyal (harga besar di atas), jadi angkanya bisa beda tipis dari chart.
-Bot mengecek sinyal tiap 5 menit. Ini paper trading: bukan bukti profit, spread diasumsikan 0,30.
-Jangan pakai uang nyata sebelum backtest real-tick + demo broker.</p>
-</div>
+
+<div class="card" id="status"><b>Status sinyal — checklist entry</b>
+<ul class="check" id="checklist"><li class="sub">Memuat status bot…</li></ul></div>
+
+<div class="card" id="riwayat" style="margin-top:12px"><b>Riwayat trade</b><div id="trades" class="sub" style="margin-top:8px">Belum ada trade.</div></div>
+
+<p class="warn">PAPER trading, bukan bukti profit. Sinyal bot dari proxy PAXG-USD Coinbase, spread asumsi 0,30, risk 0,5% equity/trade, halt rugi 2%/hari, tanpa martingale/grid. Sinyal memang jarang (±29 trade/6 minggu backtest proxy). Jangan uang nyata sebelum backtest real-tick + demo Exness.</p>
+</main></div>
 <script>
 const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>n==null?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
-let liveOk=false,lastTick=null,tickCount=0,lastTickAt=0,activeSource=null,lastBid=null,lastAsk=null;
+let liveOk=false,lastTick=null,tickCount=0,lastTickAt=0,activeSource=null,lastBid=null,lastAsk=null,stateAt=0;
+setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB';renderStatus()},1000);
 function renderStatus(){
- const ago=lastTickAt?Math.max(0,Math.round((Date.now()-lastTickAt)/1000)):null;
- $('updated').innerHTML='<span style="color:#3fb950">●</span> Harga bot (proxy PAXG) · websocket '+(activeSource||'menghubungkan…')+
-  (lastBid?' · bid '+fmt(lastBid)+' · ask '+fmt(lastAsk):'')+
-  ' · '+new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB'+
-  (ago!=null?' · tick terakhir '+ago+' dtk lalu (#'+tickCount+')':'');
+ const ago=lastTickAt?Math.round((Date.now()-lastTickAt)/1000):null;
+ $('updated').innerHTML='<span class="ok">●</span> Harga bot (proxy PAXG) · websocket '+(activeSource||'menghubungkan…')+
+ (lastBid?' · bid '+fmt(lastBid)+' · ask '+fmt(lastAsk):'')+(ago!=null?' · tick terakhir '+ago+' dtk lalu (#'+tickCount+')':'');
+ if(stateAt){const m=Math.floor((Date.now()-stateAt)/60000);
+  $('q-age').textContent='State bot umur '+m+' menit'+(m>10?' — BASI, cek bot':'');
+  $('q-age').className='sub '+(m>10?'bad':'');}
 }
-setInterval(renderStatus,1000);
 function applyTick(source,p,bid,ask){
  if(!p||isNaN(p))return;
  if(activeSource&&source!==activeSource&&Date.now()-lastTickAt<20000)return;
  activeSource=source;liveOk=true;tickCount++;lastTickAt=Date.now();
  if(bid)lastBid=bid;if(ask)lastAsk=ask;
- const el=$('price');
- el.textContent='$'+fmt(p);
- el.style.color=lastTick==null?'':(p>lastTick?'#3fb950':p<lastTick?'#f85149':'');
- el.style.transition='color .3s';
- lastTick=p;renderStatus();
+ const el=$('price');el.textContent='$'+fmt(p);
+ el.style.color=lastTick==null?'':p>lastTick?'#3fb950':p<lastTick?'#f85149':'';
+ el.style.transition='color .3s';lastTick=p;renderStatus();
 }
-function connectWS(name,url,sub,onmsg,ping){
- let delay=2000;
- const open=()=>{
-  let ws;try{ws=new WebSocket(url)}catch(e){setTimeout(open,delay);return}
-  let pingTimer=null;
-  ws.onopen=()=>{delay=2000;try{ws.send(sub)}catch(e){}
-   if(ping)pingTimer=setInterval(()=>{try{ws.send(ping)}catch(e){}},25000)};
-  ws.onmessage=e=>{try{onmsg(JSON.parse(e.data))}catch(err){}};
-  ws.onclose=()=>{clearInterval(pingTimer);setTimeout(open,delay);delay=Math.min(delay*2,30000)};
-  ws.onerror=()=>{try{ws.close()}catch(e){}};
- };
- open();
-}
-function startWebsockets(){
- connectWS('OKX','wss://ws.okx.com:8443/ws/v5/public',
-  JSON.stringify({op:'subscribe',args:[{channel:'tickers',instId:'PAXG-USDT'}]}),
-  m=>{if(m.data&&m.data[0]){const d=m.data[0];
-   applyTick('OKX',parseFloat(d.last),parseFloat(d.bidPx),parseFloat(d.askPx))}},'ping');
- connectWS('Kraken','wss://ws.kraken.com/v2',
-  JSON.stringify({method:'subscribe',params:{channel:'ticker',symbol:['PAXG/USD']}}),
-  m=>{if(m.channel==='ticker'&&m.data&&m.data[0]){const d=m.data[0];
-   applyTick('Kraken',parseFloat(d.last),parseFloat(d.bid),parseFloat(d.ask))}},
-  JSON.stringify({method:'ping'}));
- connectWS('Coinbase','wss://ws-feed.exchange.coinbase.com',
-  JSON.stringify({type:'subscribe',product_ids:['PAXG-USD'],channels:['ticker','heartbeat']}),
-  m=>{if(m.type==='ticker')
-   applyTick('Coinbase',parseFloat(m.price),parseFloat(m.best_bid),parseFloat(m.best_ask))},null);
-}
-async function tick(){
- if(Date.now()-lastTickAt<15000)return;
- try{
-  const r=await fetch('https://api.exchange.coinbase.com/products/PAXG-USD/ticker');
-  if(!r.ok)throw 0;const t=await r.json();
-  applyTick('Coinbase REST',parseFloat(t.price),parseFloat(t.bid),parseFloat(t.ask));
- }catch(e){if(!liveOk)$('updated').textContent='Harga bot live gagal, menampilkan snapshot bot…'}
-}
-async function state(){
- try{
-  const s=await(await fetch('state.json?t='+Date.now())).json();
-  const eq=s.equity+(s.snapshot?s.snapshot.floating:0);
-  $('equity').textContent='$'+fmt(eq);
-  $('equity').className='v '+(eq>=1000?'pos':'neg');
-  const fl=s.snapshot?s.snapshot.floating:0;
-  $('floating').textContent=(fl>=0?'+':'')+'$'+fmt(fl);
-  $('floating').className='v '+(fl>=0?'pos':'neg');
-  $('position').textContent=s.position?
-    s.position.side.toUpperCase()+' @ '+fmt(s.position.entry)+' · SL '+fmt(s.position.sl)+' · TP '+fmt(s.position.tp)
-    :'Tidak ada — menunggu sinyal';
-  $('position').style.fontSize=s.position?'15px':'16px';
-  if(s.snapshot&&!liveOk){
-   $('price').textContent='$'+fmt(s.snapshot.price);
-   $('updated').textContent='Snapshot bot · '+new Date(s.snapshot.time).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB';
-  }
-  if(s.snapshot)$('indicators').textContent=
-    s.snapshot.trend.toUpperCase()+' · RSI '+s.snapshot.rsi+' · ATR '+s.snapshot.atr+
-    (s.snapshot.in_session?' · sesi aktif':' · di luar sesi');
-  if(s.trades&&s.trades.length){
-   $('trades').innerHTML='<table><tr><th>Waktu</th><th>Side</th><th>Entry</th><th>Exit</th><th>Alasan</th><th>P/L</th></tr>'+
-   s.trades.slice().reverse().map(t=>'<tr><td>'+new Date(t.closed).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})+
-   '</td><td>'+t.side+'</td><td>'+fmt(t.entry)+'</td><td>'+fmt(t.exit)+'</td><td>'+t.reason+
-   '</td><td class="'+(t.pnl>=0?'pos':'neg')+'">'+(t.pnl>=0?'+':'')+'$'+fmt(t.pnl)+'</td></tr>').join('')+'</table>';
-  }
- }catch(e){}
-}
-startWebsockets();renderStatus();
-state().then(tick);
-setInterval(tick,5000);setInterval(state,60000);
+function connectWS(url,sub,onmsg,ping){let delay=2000;const open=()=>{let ws;try{ws=new WebSocket(url)}catch(e){setTimeout(open,delay);return}
+ let pt=null;ws.onopen=()=>{delay=2000;try{ws.send(sub)}catch(e){}if(ping)pt=setInterval(()=>{try{ws.send(ping)}catch(e){}},25000)};
+ ws.onmessage=e=>{try{onmsg(JSON.parse(e.data))}catch(err){}};
+ ws.onclose=()=>{clearInterval(pt);setTimeout(open,delay);delay=Math.min(delay*2,30000)};
+ ws.onerror=()=>{try{ws.close()}catch(e){}}};open();}
+connectWS('wss://ws.okx.com:8443/ws/v5/public',JSON.stringify({op:'subscribe',args:[{channel:'tickers',instId:'PAXG-USDT'}]}),
+ m=>{if(m.data&&m.data[0])applyTick('OKX',parseFloat(m.data[0].last),parseFloat(m.data[0].bidPx),parseFloat(m.data[0].askPx))},'ping');
+connectWS('wss://ws.kraken.com/v2',JSON.stringify({method:'subscribe',params:{channel:'ticker',symbol:['PAXG/USD']}}),
+ m=>{if(m.channel==='ticker'&&m.data&&m.data[0])applyTick('Kraken',parseFloat(m.data[0].last),parseFloat(m.data[0].bid),parseFloat(m.data[0].ask))},JSON.stringify({method:'ping'}));
+connectWS('wss://ws-feed.exchange.coinbase.com',JSON.stringify({type:'subscribe',product_ids:['PAXG-USD'],channels:['ticker','heartbeat']}),
+ m=>{if(m.type==='ticker')applyTick('Coinbase',parseFloat(m.price),parseFloat(m.best_bid),parseFloat(m.best_ask))},null);
+async function state(){try{
+ const s=await(await fetch('state.json?t='+Date.now())).json(),sn=s.snapshot||{};
+ stateAt=sn.time?Date.parse(sn.time):0;
+ const eq=s.equity+(sn.floating||0);
+ $('equity').textContent='$'+fmt(eq);$('equity').className='v '+(eq>=1000?'pos':'neg');
+ const dp=sn.day_pnl_pct!=null?sn.day_pnl_pct:(eq-s.day_start_equity)/s.day_start_equity*100;
+ $('daypnl').textContent=(dp>=0?'+':'')+fmt(dp)+'% equity';$('daypnl').className='v '+(dp>=0?'pos':'neg');
+ $('q-bot').innerHTML=sn.paused?'<span class="bad">PAUSE</span>':sn.in_session?'<span class="ok">Jalan · sesi aktif</span>':'<span class="bad">Jalan · di luar sesi</span>';
+ $('q-pos').textContent=s.position?s.position.side.toUpperCase()+' @ '+fmt(s.position.entry):'Tidak ada posisi';
+ $('q-halt').textContent=sn.halted?'HALT rugi 2% kena':'Halt 2% belum kena · entry '+(sn.entries_today??s.entries_today)+'/8';
+ $('q-why').textContent=s.position?'Posisi terbuka, menunggu SL/TP':(sn.main_reason||'Menunggu sinyal');
+ $('position').textContent=s.position?s.position.side.toUpperCase()+' @ '+fmt(s.position.entry)+' · SL '+fmt(s.position.sl)+' · TP '+fmt(s.position.tp)+' · risk 0,5% equity':'Tidak ada — menunggu sinyal';
+ if(sn.trend)$('indicators').textContent=sn.trend.toUpperCase()+' · RSI '+sn.rsi+' · ATR '+sn.atr;
+ if(!liveOk&&sn.price)$('price').textContent='$'+fmt(sn.price);
+ if(sn.reasons)$('checklist').innerHTML=sn.reasons.map(r=>'<li><span class="dot '+(r.ok?'y':'n')+'">'+(r.ok?'✓':'!')+'</span><span class="'+(r.ok?'':'bad')+'">'+r.label+'</span></li>').join('');
+ if(s.trades&&s.trades.length)$('trades').innerHTML='<table><tr><th>Waktu</th><th>Side</th><th>Entry</th><th>Exit</th><th>Alasan</th><th>P/L</th></tr>'+
+  s.trades.slice().reverse().map(t=>'<tr><td>'+new Date(t.closed).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'})+'</td><td>'+t.side+'</td><td>'+fmt(t.entry)+'</td><td>'+fmt(t.exit)+'</td><td>'+t.reason+'</td><td class="'+(t.pnl>=0?'pos':'neg')+'">'+(t.pnl>=0?'+':'')+'$'+fmt(t.pnl)+'</td></tr>').join('')+'</table>';
+ renderStatus();
+}catch(e){$('q-bot').innerHTML='<span class="bad">State gagal dimuat</span>'}}
+state();setInterval(state,30000);
 </script></body></html>

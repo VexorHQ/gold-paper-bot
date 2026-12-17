@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state.json")
+PAUSE = os.path.join(HERE, "PAUSE")
 SPREAD = 0.30
 RISK_PCT = 0.005
 
@@ -154,7 +155,7 @@ def process(st, cs, price, now_ts):
         daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
         if (sig != "none" and not st["position"] and in_session
                 and st["entries_today"] < 8 and daily_pnl_pct > -0.02
-                and bar_end >= st["cooldown_until"] and a[i] > 0
+                and bar_end >= st["cooldown_until"] and a[i] > 0 and not os.path.exists(PAUSE)
                 and SPREAD <= 0.35 * a[i]):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
@@ -179,6 +180,12 @@ def process(st, cs, price, now_ts):
             close_position(st, events, pos["tp"], "TP", now_ts)
         elif now_ts - pos["opened"] >= 45 * 60:
             close_position(st, events, price, "time", now_ts)
+    # halt 2% realized+unrealized: close + block
+    if st["position"]:
+        p0=st["position"]; d0=1 if p0["side"]=="long" else -1
+        fl0=(price-p0["entry"])*d0*p0["units"]-SPREAD*p0["units"]
+        if (st["equity"]+fl0-st["day_start_equity"])/st["day_start_equity"] <= -0.02:
+            close_position(st, events, price, "halt", now_ts)
     floating = 0.0
     if st["position"]:
         p = st["position"]; d = 1 if p["side"] == "long" else -1
@@ -194,13 +201,34 @@ def process(st, cs, price, now_ts):
         "in_session": 7 <= now.hour < 20 and not (now.weekday() == 4 and now.hour >= 18),
         "floating": round(floating, 2),
         "candles": [[c[0], c[1], c[2], c[3], c[4]] for c in cs[-120:]],
+        "paused": os.path.exists(PAUSE),
+        "entries_today": st["entries_today"],
+        "day_pnl_pct": round((st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"]*100,2),
+        "halted": (st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"] <= -0.02,
+        "spread": SPREAD, "atr_needed": round(SPREAD/0.35,2),
     }
+    sn=st["snapshot"]; tr=sn["trend"]
+    pull = any(r[j]<=40 for j in range(max(0,len(r)-4),len(r)-1)) if tr=="up" else any(r[j]>=60 for j in range(max(0,len(r)-4),len(r)-1)) if tr=="down" else False
+    cross = (r[-2]<50<=r[-1]) if tr=="up" and len(r)>1 else (r[-2]>50>=r[-1]) if tr=="down" and len(r)>1 else False
+    reasons=[
+      ("sesi","Sesi 14.00–03.00 WIB",sn["in_session"]),
+      ("pause","Bot tidak di-pause",not sn["paused"]),
+      ("halt","Belum kena halt rugi 2%",not sn["halted"]),
+      ("spread",f"Volatilitas ATR {sn["atr"]} (perlu ≥ {sn["atr_needed"]})",SPREAD<=0.35*(a[-1] if a else 0)),
+      ("tren",f"Tren M5 jelas ({tr.upper()})",tr!="flat"),
+      ("pullback","RSI pullback terbentuk",pull),
+      ("cross","RSI cross 50 searah tren",cross),
+      ("posisi","Tidak ada posisi terbuka",st["position"] is None),
+      ("kuota",f"Kuota entry hari ini ({st['entries_today']}/8)",st["entries_today"]<8),
+    ]
+    sn["reasons"]=[{"k":k,"label":l,"ok":bool(o)} for k,l,o in reasons]
+    sn["main_reason"]=next((l for k,l,o in reasons if not o),"Semua syarat lolos — menunggu bar selesai berikutnya")
     return events, floating
 
 def main():
     st = load_state()
     now = datetime.now(timezone.utc)
-    today = now.strftime("%Y-%m-%d")
+    today = datetime.fromtimestamp(time.time()-20*3600, timezone.utc).strftime("%Y-%m-%d")
     if st["day"] != today:
         st["day"] = today; st["day_start_equity"] = st["equity"]
         st["entries_today"] = 0
@@ -209,7 +237,9 @@ def main():
     cs = candles_1m()
     cs = [c for c in cs if c[0] + 60 <= time.time()]
     events, floating = process(st, cs, price, time.time())
-    with open(STATE, "w") as f: json.dump(st, f)
+    tmp=STATE+".tmp"
+    with open(tmp,"w") as f: json.dump(st,f)
+    os.replace(tmp,STATE)
     print(json.dumps({"price": price, "equity": round(st["equity"], 2),
                       "floating": round(floating, 2),
                       "position": st["position"]["side"] if st["position"] else None,
