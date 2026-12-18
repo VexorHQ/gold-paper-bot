@@ -2,8 +2,8 @@
 """GoldScalper paper bot — XAUUSD scalping strategy, paper only.
 Data: XAUUSD spot via biquote MT5 feed (same instrument as the
 TradingView OANDA:XAUUSD chart; small broker-to-broker differences remain).
-AGGRESSIVE DEMO mode (Junes 17 Dec 2026): bebas buka posisi, target
-agresif, buka posisi saat START, pakai semua teknik/indikator sebagai
+AGGRESSIVE DEMO mode (Junes 17 Dec 2026): bebas buka posisi, buka
+posisi saat START, pakai semua teknik/indikator sebagai
 voting arah (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI,
 Williams %R, ROC, Ichimoku, Donchian, VWAP, Parabolic SAR, ATR, tren
 M5). WINRATE-75 DEMO (Junes 18 Dec 2026 "gimanapun caranya harus
@@ -20,6 +20,11 @@ cukup, bot menganalisis arah dari voting indikator lalu langsung
 membuka satu posisi setiap kali flat. Tidak ada gate anti-chase,
 vote minimum, RSI, sesi, cooldown, kuota entry, atau halt entry.
 STOP tetap menghentikan entry baru; posisi terbuka tetap SL/TP.
+TUJUAN PROFIT (Junes 18 Dec 2026 23:35 WIB): profit sebanyak-banyaknya.
+Tidak ada target/cap 20-50%, tidak ada halt/stop entry saat profit
+menyentuh persentase modal berapa pun, dan tidak ada kode sengaja loss
+setelah profit. Audit 18 Dec: daily_pnl_pct lama hanya dihitung, tidak
+pernah dipakai sebagai gate; variabel mati itu dihapus.
 State in state.json next to this file. Prints one JSON line summary.
 Cron runs every 5m, so each run replays every new completed 1m bar
 (entry + SL/TP/BE/time management per bar), not just the last bar."""
@@ -39,6 +44,8 @@ SOURCE = "biquote"
 MARKET_TS = 0
 RISK_PCT = 0.005
 HALT_PCT = 0.10  # snapshot label only; no longer blocks always-open demo entry
+PROFIT_GOAL = "maximize"  # Junes 18 Dec 2026: profit sebanyak-banyaknya
+PROFIT_CAP_PCT = None     # no 20-50% (or any %) profit cap / profit halt
 SL_COOLDOWN_SEC = 0  # always-open: no waiting after SL
 TIME_EXIT_SEC = 10*60*60  # winrate-75 config: 10h time-exit (backtest TE600m)
 # Winrate-75 distances in ATR(5m) units (backtest PAXG 5m, see docstring)
@@ -459,7 +466,6 @@ def process(st, cs, price, now_ts, m5=()):
             sig = "short"
         if i == todo[-1]:
             signal = sig
-        daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
         if sig != "none" and not st["position"] and i >= 60:
             _vd, _vs, _vd_detail = indicator_vote(cs[:i+1], m5)
             # Analyze direction first; indicator vote is authoritative.
@@ -507,7 +513,6 @@ def process(st, cs, price, now_ts, m5=()):
     # Winrate-75 levels: SL 5xATR5, TP 1.5xATR5, profit lock.
     ind_dir, ind_score, ind_detail = indicator_vote(cs, m5) if len(cs) >= 60 else ("none", 0, {})
     st["_indicators"] = ind_detail
-    daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
     fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60 and now_ts - MARKET_TS < 45
     rsi_ok = True  # RSI is analyzed in the vote, not an entry blocker
     if (not st["position"] and ind_dir in ("long", "short") and bot_enabled() and fresh and margin_ok(price) and a[-1] > 0 and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
@@ -552,7 +557,8 @@ def process(st, cs, price, now_ts, m5=()):
         "entries_today": st["entries_today"],
         "day_pnl_pct": round((st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"]*100,2),
         "halted": (st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"] <= -HALT_PCT,
-        "spread": SPREAD, "atr_needed": 0, "mode": "aggressive-demo", "indicators": st.get("_indicators", {}), "source": SOURCE,
+        "spread": SPREAD, "atr_needed": 0, "mode": "aggressive-demo",
+        "profit_goal": PROFIT_GOAL, "profit_cap_pct": PROFIT_CAP_PCT, "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
         "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(),
     }
@@ -567,6 +573,7 @@ def process(st, cs, price, now_ts, m5=()):
       ("margin","Margin cukup untuk lot "+f"{lot_setting():.2f}",margin_ok(price)),
       ("posisi","Posisi terbuka" if st["position"] else "Flat — langsung open posisi run ini",True),
       ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
+      ("tujuan","Tujuan: profit sebanyak-banyaknya — tanpa cap/halt 20–50%",True),
     ]
     sn["reasons"]=[{"k":k,"label":l,"ok":bool(o)} for k,l,o in reasons]
     sn["main_reason"]=("Posisi terbuka, menunggu SL/TP" if st["position"]

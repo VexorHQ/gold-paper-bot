@@ -2,7 +2,10 @@
 
 Bot scalping agresif demo: data candle/tick langsung dari Exness
 XAUUSDm via mt5direct, voting 16 indikator, selalu open posisi saat
-START (arah dianalisis dulu). Mode WINRATE-75 (18 Des 2026, perintah
+START (arah dianalisis dulu). Tujuan profit (Junes 18 Des 2026
+23:35 WIB): profit sebanyak-banyaknya — tidak ada target/cap/halt
+20-50% dan tidak ada kode sengaja loss setelah profit menyentuh
+persentase modal tertentu. Mode WINRATE-75 (18 Des 2026, perintah
 Junes): SL 5xATR5 + TP 1,5xATR5 + kunci profit +0,1xATR5 setelah gerak 0,2xATR5;
 time-exit 10 jam. Revisi v2 (trigger 0,3/lock 0,2/SL cap 10 poin)
 DICABUT 18 Des 21:02 WIB atas perintah Junes "Jangan langsung
