@@ -104,7 +104,19 @@ def connect():
     if pw and LOGIN:
         return login_with_password(SERVER, LOGIN, pw)
     if os.path.exists(SESSION):
-        return MT5Client.resume(SESSION)
+        # Saved session host is None (mt5direct save_session drops it),
+        # so every resume re-runs host discovery, which fails
+        # intermittently (51 ServerNotFound tracebacks in ~2h of log,
+        # 18 Dec 2026) and skips a whole sync cycle. Retry briefly:
+        # the failure is transient DNS/proxy, next attempt succeeds.
+        last = None
+        for i in range(3):
+            try:
+                return MT5Client.resume(SESSION)
+            except Exception as e:
+                last = e
+                time.sleep(1.0 * (i + 1))
+        raise last
     raise SystemExit("no MT5_PASSWORD env and no saved session")
 
 
@@ -521,12 +533,22 @@ def sync(c):
     for p in stale:
         try:
             res = c.close_position(SYMBOL, p.ticket, pos_type=p.type or "BUY")
-            try:
-                c.init_trading()
-            except Exception:
-                pass
-            still = [q for q in c.get_positions() if q.ticket == p.ticket]
-            if still and not retcode_ok(res):
+            # Close is async: retcode ok but the position can still be
+            # on the book for ~60-90s (seen 18 Dec 2026: new position
+            # opened while the time-exit position was still closing,
+            # 3 overlaps, double margin). Wait for it to actually
+            # disappear; if it does not, skip opening this cycle.
+            still = [p]
+            for _ in range(4):
+                try:
+                    c.init_trading()
+                except Exception:
+                    pass
+                still = [q for q in c.get_positions() if q.ticket == p.ticket]
+                if not still:
+                    break
+                time.sleep(1.0)
+            if still:
                 stale_failed = True
                 events.append(f"stale close FAILED {p.ticket}: {res}")
             else:

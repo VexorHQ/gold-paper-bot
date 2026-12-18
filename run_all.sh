@@ -29,7 +29,7 @@ elif [ -f .stream-status.json ] && [ $(( $(date +%s) - $(stat -c %Y .stream-stat
 fi
 # No paper-only fallback on adapter failure: opening paper without
 # MT5 mirror desyncs bot vs demo. Next cycle retries.
-EXNESS_LIVE_ORDERS=1 timeout 60 .venv/bin/python exness_adapter.py all >> .adapter.log 2>&1 || echo "$(date -u +%FT%TZ) adapter failed rc=$?" >> .adapter.log
+EXNESS_LIVE_ORDERS=1 timeout 60 .venv/bin/python exness_adapter.py all >> .adapter.log 2>&1 || { rc=$?; echo "$(date -u +%FT%TZ) adapter failed rc=$rc" >> .adapter.log; }
 echo "$(date -u +%FT%TZ) total_s=$(( $(date +%s) - T_START ))" >> .timing.log
 tail -n 200 .timing.log > .timing.tmp && mv .timing.tmp .timing.log
 tail -c 200000 .adapter.log > .adapter.tmp && mv .adapter.tmp .adapter.log
