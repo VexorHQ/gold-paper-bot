@@ -3,11 +3,11 @@
 Bot scalping agresif demo: data candle/tick langsung dari Exness
 XAUUSDm via mt5direct, voting 16 indikator, selalu open posisi saat
 START (arah dianalisis dulu). Mode WINRATE-75 (18 Des 2026, perintah
-Junes): SL maks 10 poin (5xATR5) + TP 1,5xATR5 + kunci profit +0,2xATR5 setelah gerak 0,3xATR5;
-gtime-exit 10 jam — revisi 18 Des malam (live config lama 5W/7L):
-backtest 1m no-lookahead PAXG Jun-Nov always-open cost 0,25
-winrate 78,7% exp +0,058 poin/trade, kedua paruh positif.
-RISIKO EKOR: 1 SL penuh maks ~10 poin, lot 0,05 ~Rp0,9jt,
+Junes): SL 5xATR5 + TP 1,5xATR5 + kunci profit +0,1xATR5 setelah gerak 0,2xATR5;
+time-exit 10 jam. Revisi v2 (trigger 0,3/lock 0,2/SL cap 10 poin)
+DICABUT 18 Des 21:02 WIB atas perintah Junes "Jangan langsung
+terapkan" — belum di-ACC, tidak dipakai.
+RISIKO EKOR: 1 SL penuh ~15 poin, lot 0,05 ~Rp1,4jt,
 menghapus banyak kemenangan kecil; belum terbukti live 100 open;
 lot diatur dari dashboard (0,01-0,10). Posisi dimirror ke akun DEMO
 Exness MT5 (bukan uang nyata). Dashboard PWA realtime:
