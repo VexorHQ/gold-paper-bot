@@ -25,6 +25,7 @@ PAUSE = os.path.join(HERE, "PAUSE")
 CONTROL = os.path.join(HERE, "control.json")
 MARKET = os.path.join(HERE, "market.json")
 EXNESS = os.path.join(HERE, "exness.json")
+ENTRY_LOG = os.path.join(HERE, "entry_conditions.jsonl")
 FX = 16700.0  # USDIDR, refreshed in main()
 SPREAD = 0.30
 SOURCE = "biquote"
@@ -160,7 +161,16 @@ def indicator_vote(cs, m5):
               "stochastic": round(stoch, 1), "bollinger_pct_b": round(pct_b, 2),
               "cci": round(cci, 1), "williams_r": round(willr, 1),
               "roc_pct": round(roc, 3), "adx": round(adx, 1),
-              "ema20": round(e20, 2), "vwap": round(vwap, 2)}
+              "ema20": round(e20, 2), "ema50": round(e50, 2),
+              "ema200": round(e200, 2), "sma20": round(sma(closes, 20), 2),
+              "sma50": round(sma(closes, 50), 2),
+              "macd": round(macd_line[-1], 3),
+              "macd_signal": round(macd_sig, 3),
+              "bb_mid": round(mid, 2), "bb_sd": round(sd, 3),
+              "donchian_mid": round(don_mid, 2),
+              "tenkan": round(tenkan, 2), "kijun": round(kijun, 2),
+              "pdi": round(pdi, 1), "ndi": round(ndi, 1),
+              "range14": round(hh - ll, 3), "vwap": round(vwap, 2)}
     return direction, score, detail
 
 def lot_setting():
@@ -202,6 +212,98 @@ def margin_ok(price):
         return need <= float(ex["free_margin"])
     except Exception:
         return False
+
+
+def _r(x, nd=3):
+    try:
+        return round(float(x), nd)
+    except Exception:
+        return None
+
+def entry_market(cs, price, atr_val, detail, trend, ts, path, side, dist, st):
+    """Snapshot kondisi market saat entry (observasi Junes 18 Des 2026:
+    catat kondisi tiap entry untuk analisis penyebab loss per kondisi
+    market). Murni pencatatan — TIDAK dipakai gate/strategi apa pun,
+    arah/lot/SL/TP tidak berubah karenanya."""
+    detail = detail or {}
+    closes = [c[4] for c in cs]; highs = [c[2] for c in cs]; lows = [c[3] for c in cs]
+    atr_v = float(atr_val or 0)
+    def atr_units(x):
+        return _r(x / atr_v, 2) if atr_v > 0 and x is not None else None
+    def ret(n):
+        return _r((closes[-1] - closes[-1 - n]) / atr_v, 2) if len(closes) > n and atr_v > 0 else None
+    def rng(n):
+        seg = cs[-n:]
+        return _r((max(c[2] for c in seg) - min(c[3] for c in seg)) / atr_v, 2) if seg and atr_v > 0 else None
+    streak = 0
+    for i in range(len(closes) - 1, 0, -1):
+        d = closes[i] - closes[i - 1]
+        if d == 0:
+            break
+        sg = 1 if d > 0 else -1
+        if streak == 0:
+            streak = sg
+        elif (streak > 0) == (sg > 0):
+            streak += sg
+        else:
+            break
+    last = cs[-1] if cs else (0, price, price, price, price)
+    body = abs(last[4] - last[1]); last_rng = last[2] - last[3]
+    hi60 = max(highs[-60:]) if highs else price
+    lo60 = min(lows[-60:]) if lows else price
+    wib = datetime.fromtimestamp(ts + 7 * 3600, timezone.utc)
+    utc = datetime.fromtimestamp(ts, timezone.utc)
+    votes = detail.get("votes") or {}
+    want = 1 if side == "long" else -1
+    ema20, ema50, vwap = detail.get("ema20"), detail.get("ema50"), detail.get("vwap")
+    return {
+        "path": path, "hour_wib": wib.hour, "weekday_wib": wib.weekday(),
+        "session_utc": ("asia" if utc.hour < 7 else "london" if utc.hour < 13
+                        else "new_york" if utc.hour < 20 else "late"),
+        "in_session": in_session_ts(ts),
+        "price": _r(price, 3), "spread": _r(SPREAD, 3),
+        "spread_atr": atr_units(SPREAD),
+        "atr": _r(atr_v, 3), "atr_pct": _r(100 * atr_v / price, 4) if price else None,
+        "sl_dist": _r(dist, 3), "sl_atr_mult": atr_units(dist),
+        "trend_m5": trend, "rsi": detail.get("rsi"), "adx": detail.get("adx"),
+        "pdi": detail.get("pdi"), "ndi": detail.get("ndi"),
+        "macd_hist": detail.get("macd_hist"),
+        "macd_hist_atr": atr_units(detail.get("macd_hist")),
+        "stochastic": detail.get("stochastic"),
+        "bollinger_pct_b": detail.get("bollinger_pct_b"),
+        "cci": detail.get("cci"), "williams_r": detail.get("williams_r"),
+        "roc_pct": detail.get("roc_pct"),
+        "ema20": ema20, "ema50": ema50, "ema200": detail.get("ema200"),
+        "dist_ema20_atr": atr_units(price - ema20) if ema20 else None,
+        "dist_vwap_atr": atr_units(price - vwap) if vwap else None,
+        "ema20_50_gap_atr": atr_units(ema20 - ema50) if ema20 and ema50 else None,
+        "vote_score": detail.get("score"), "vote_total": detail.get("total"),
+        "votes_agree": sum(1 for v in votes.values() if v == want),
+        "votes": votes,
+        "ret_5m_atr": ret(5), "ret_15m_atr": ret(15), "ret_60m_atr": ret(60),
+        "range_15m_atr": rng(15), "range_60m_atr": rng(60),
+        "pos_in_60m_range": _r((price - lo60) / (hi60 - lo60), 3) if hi60 > lo60 else None,
+        "close_streak": streak,
+        "last_candle_body_pct": _r(100 * body / last_rng, 1) if last_rng > 0 else None,
+        "lot": lot_setting(), "equity_idr": round(st.get("equity") or 0),
+        "entry_no_today": (st.get("entries_today") or 0) + 1, "source": SOURCE,
+    }
+
+def record_entry(pos):
+    """Append-only entry_conditions.jsonl (lokal, gitignored). Posisi
+    juga membawa entry_id+market, jadi trade tertutup mewarisinya dan
+    hasil bisa di-join ke kondisi entry. Gagal log tidak mengganggu
+    entry/strategi."""
+    try:
+        rec = {"entry_id": pos.get("entry_id"),
+               "opened_iso": pos.get("opened_iso"), "side": pos.get("side"),
+               "entry": _r(pos.get("entry"), 3), "sl": _r(pos.get("sl"), 3),
+               "tp": _r(pos.get("tp"), 3), "units": pos.get("units"),
+               "vote_score": pos.get("vote_score"), "market": pos.get("market")}
+        with open(ENTRY_LOG, "a") as f:
+            f.write(json.dumps(rec) + "\n")
+    except Exception:
+        pass
 
 def load_state():
     if os.path.exists(STATE):
@@ -288,7 +390,7 @@ def process(st, cs, price, now_ts, m5=()):
         # cooldown gates. Full indicator vote decides forced START entry
         # below; in-loop entry uses trend/EMA/RSI momentum.
         trend = trend_at(m5, t, cl)
-        sig = "none"; _vs = 0
+        sig = "none"; _vs = 0; _vd_detail = {}
         if (trend == "up" or (trend == "flat" and cl > e20[i])) and cl > e20[i] and RSI_LONG_MIN <= r[i] < RSI_LONG_MAX:
             sig = "long"
         elif (trend == "down" or (trend == "flat" and cl < e20[i])) and cl < e20[i] and RSI_SHORT_MIN < r[i] <= RSI_SHORT_MAX:
@@ -297,7 +399,7 @@ def process(st, cs, price, now_ts, m5=()):
             signal = sig
         daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
         if sig != "none" and not st["position"] and i >= 60:
-            _vd, _vs, _ = indicator_vote(cs[:i+1], m5)
+            _vd, _vs, _vd_detail = indicator_vote(cs[:i+1], m5)
             # Analyze direction first; indicator vote is authoritative.
             sig = _vd
         if (sig != "none" and not st["position"]
@@ -314,6 +416,11 @@ def process(st, cs, price, now_ts, m5=()):
                               "risk_dist": dist, "units": units, "be": False,
                               "opened": bar_end, "vote_score": _vs, "fx_usdidr": FX,
                               "opened_iso": datetime.fromtimestamp(bar_end, timezone.utc).isoformat()}
+            st["position"]["entry_id"] = f"{int(bar_end)}-{sig}"
+            st["position"]["market"] = entry_market(
+                cs[:i+1], entry, a[i], _vd_detail, trend, bar_end,
+                "in_loop", sig, dist, st)
+            record_entry(st["position"])
             st["entries_today"] += 1
             events.append(f"opened {sig} @ {entry:.2f} sl {entry-d*dist:.2f} tp {entry+d*1.5*dist:.2f}")
     if cs:
@@ -348,6 +455,12 @@ def process(st, cs, price, now_ts, m5=()):
                           "opened": int(now_ts),
                           "opened_iso": datetime.fromtimestamp(now_ts, timezone.utc).isoformat(),
                           "vote_score": ind_score, "fx_usdidr": FX}
+        st["position"]["entry_id"] = f"{int(now_ts)}-{ind_dir}"
+        st["position"]["market"] = entry_market(
+            cs, entry, a[-1], ind_detail,
+            trend_at(m5, cs[-1][0], cs[-1][4]) if cs else "flat",
+            now_ts, "open_on_start", ind_dir, dist, st)
+        record_entry(st["position"])
         st["entries_today"] += 1
         signal = ind_dir
         events.append(f"opened {ind_dir} @ {entry:.2f} sl {entry-d*dist:.2f} tp {entry+d*1.5*dist:.2f} vote {ind_score:+d}")
