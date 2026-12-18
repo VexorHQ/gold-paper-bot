@@ -662,7 +662,7 @@ def sync(c):
             events.append(f"open demo FAILED {paper['side']} {lots} lot: {res}")
     elif paper and matching:
         p = matching[0]
-        want_sl = round(p.price_open, 2) if paper.get("be") else round(paper["sl"], 2)
+        want_sl = round(paper["sl"], 2)  # winrate-75: paper sl = lock level once armed
         if abs((p.sl or 0) - want_sl) > 0.005 or abs((p.tp or 0) - round(paper["tp"], 2)) > 0.005:
             try:
                 res = c.modify_sl_tp(SYMBOL, p.ticket, sl=want_sl,

@@ -6,7 +6,12 @@ AGGRESSIVE DEMO mode (Junes 17 Dec 2026): bebas buka posisi, target
 agresif, buka posisi saat START, pakai semua teknik/indikator sebagai
 voting arah (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI,
 Williams %R, ROC, Ichimoku, Donchian, VWAP, Parabolic SAR, ATR, tren
-M5). SL/TP TETAP: SL 2xATR, TP RR1.5, time-exit 60m.
+M5). WINRATE-75 DEMO (Junes 18 Dec 2026 "gimanapun caranya harus
+tercapai"): SL 5xATR5, TP 1.5xATR5, kunci profit (SL digeser ke
+entry+0.1xATR5) begitu harga bergerak searah 0.2xATR5, time-exit 10 jam.
+Backtest PAXG 5m Jun-Nov 2026 always-open: winrate 78.2%, PF 1.33.
+RISIKO EKOR: satu SL penuh ~15 poin lot 0.05 = ~Rp1.4jt, menghapus
+~20 kemenangan kunci-profit kecil; winrate tinggi BUKAN profit aman.
 17 Dec 20:07 WIB Junes: "Lakukan open posisi setiap saat" dan
 anti-chase dicabut. Selama START, data segar, ATR valid, dan margin
 cukup, bot menganalisis arah dari voting indikator lalu langsung
@@ -33,7 +38,12 @@ MARKET_TS = 0
 RISK_PCT = 0.005
 HALT_PCT = 0.10  # snapshot label only; no longer blocks always-open demo entry
 SL_COOLDOWN_SEC = 0  # always-open: no waiting after SL
-TIME_EXIT_SEC = 60*60  # backtest: 20m time-exit cut winners; 60m best balance
+TIME_EXIT_SEC = 10*60*60  # winrate-75 config: 10h time-exit (backtest TE600m)
+# Winrate-75 distances in ATR(5m) units (backtest PAXG 5m, see docstring)
+W75_SL_ATR5 = 5.0
+W75_TP_ATR5 = 1.5
+W75_BE_TRIG_ATR5 = 0.2   # favorable move that arms the profit lock
+W75_LOCK_ATR5 = 0.1      # locked profit distance from entry (> spread)
 RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 
@@ -220,6 +230,40 @@ def _r(x, nd=3):
     except Exception:
         return None
 
+def atr5_of(m5, fallback_atr1):
+    """ATR on 5m candles; winrate-75 distances were backtested in ATR5
+    units (median ~3.0 poin vs ATR1 ~1.2). Fallback scales ATR1."""
+    if m5 and len(m5) >= 15:
+        v = atr(list(m5))[-1]
+        if v and v > 0:
+            return v
+    return (fallback_atr1 or 0) * 2.5
+
+def w75_levels(entry, d, atr5):
+    return {
+        "sl": entry - d * W75_SL_ATR5 * atr5,
+        "tp": entry + d * W75_TP_ATR5 * atr5,
+        "risk_dist": W75_SL_ATR5 * atr5,
+        "atr5": round(atr5, 3),
+        "be_trig_px": entry + d * W75_BE_TRIG_ATR5 * atr5,
+        "lock_px": entry + d * W75_LOCK_ATR5 * atr5,
+        "time_exit_sec": TIME_EXIT_SEC,
+    }
+
+def arm_profit_lock(pos, hi, lo):
+    """Once price moves W75_BE_TRIG_ATR5 in favour, move SL to lock a
+    small profit. Checked AFTER SL/TP on the same bar (conservative,
+    matches backtest ordering)."""
+    if pos.get("be") or not pos.get("be_trig_px"):
+        return False
+    d = 1 if pos["side"] == "long" else -1
+    trig = pos["be_trig_px"]
+    if (d > 0 and hi >= trig) or (d < 0 and lo <= trig):
+        pos["be"] = True
+        pos["sl"] = pos["lock_px"]
+        return True
+    return False
+
 def entry_market(cs, price, atr_val, detail, trend, ts, path, side, dist, st):
     """Snapshot kondisi market saat entry (observasi Junes 18 Des 2026:
     catat kondisi tiap entry untuk analisis penyebab loss per kondisi
@@ -381,8 +425,10 @@ def process(st, cs, price, now_ts, m5=()):
             elif hit_tp:
                 fill = max(op, pos["tp"]) if d > 0 else min(op, pos["tp"])
                 close_position(st, events, fill, "TP", bar_end); pos = None
-            elif bar_end - pos["opened"] >= TIME_EXIT_SEC:
+            elif bar_end - pos["opened"] >= pos.get("time_exit_sec", 60*60):
                 close_position(st, events, cl, "time", bar_end); pos = None
+            if pos and arm_profit_lock(pos, hi, lo):
+                events.append(f"profit lock armed, sl->{pos['sl']:.2f}")
         # --- entry signal on this bar ---
         if i < 4 or bar_end < now_ts - 12 * 60:
             continue
@@ -406,14 +452,15 @@ def process(st, cs, price, now_ts, m5=()):
                 and a[i] > 0 and bot_enabled() and margin_ok(cl) and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
-            dist = 2.0 * a[i]  # wider SL: 1.5xATR was noise-stopped 6/7
+            a5 = atr5_of(m5, a[i])
+            dist = W75_SL_ATR5 * a5  # winrate-75: wide SL, profit lock
             # oz; equity IDR. Junes 17 Dec 2026 "Abaikan risk": floor at
             # 1 oz = demo min lot 0.01, even if above the 0.5% budget,
             # so paper PnL matches the demo position actually opened.
             units = lot_setting() * 100.0  # oz, exactly the web lot setting
             st["position"] = {"side": sig, "entry": entry,
-                              "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
-                              "risk_dist": dist, "units": units, "be": False,
+                              **w75_levels(entry, d, a5),
+                              "units": units, "be": False,
                               "opened": bar_end, "vote_score": _vs, "fx_usdidr": FX,
                               "opened_iso": datetime.fromtimestamp(bar_end, timezone.utc).isoformat()}
             st["position"]["entry_id"] = f"{int(bar_end)}-{sig}"
@@ -422,7 +469,7 @@ def process(st, cs, price, now_ts, m5=()):
                 "in_loop", sig, dist, st)
             record_entry(st["position"])
             st["entries_today"] += 1
-            events.append(f"opened {sig} @ {entry:.2f} sl {entry-d*dist:.2f} tp {entry+d*1.5*dist:.2f}")
+            events.append(f"opened {sig} @ {entry:.2f} sl {st['position']['sl']:.2f} tp {st['position']['tp']:.2f} w75")
     if cs:
         st["last_bar"] = cs[-1][0]
     # --- final live-price check (between bars) ---
@@ -433,12 +480,14 @@ def process(st, cs, price, now_ts, m5=()):
             close_position(st, events, pos["sl"], "SL", now_ts)
         elif (price - pos["tp"]) * d >= 0:
             close_position(st, events, pos["tp"], "TP", now_ts)
-        elif now_ts - pos["opened"] >= TIME_EXIT_SEC:
+        elif now_ts - pos["opened"] >= pos.get("time_exit_sec", 60*60):
             close_position(st, events, price, "time", now_ts)
+        if st["position"] and arm_profit_lock(st["position"], price, price):
+            events.append(f"profit lock armed, sl->{st['position']['sl']:.2f}")
     # --- OPEN ON START (aggressive demo, Junes 17 Dec 2026) ---
     # Whenever bot is START/enabled and flat with fresh data, open a
     # position immediately in the all-indicator vote direction.
-    # SL/TP kept exactly: SL 1.5xATR, TP RR1.5.
+    # Winrate-75 levels: SL 5xATR5, TP 1.5xATR5, profit lock.
     ind_dir, ind_score, ind_detail = indicator_vote(cs, m5) if len(cs) >= 60 else ("none", 0, {})
     st["_indicators"] = ind_detail
     daily_pnl_pct = (st["equity"] - st["day_start_equity"]) / st["day_start_equity"]
@@ -447,11 +496,12 @@ def process(st, cs, price, now_ts, m5=()):
     if (not st["position"] and ind_dir in ("long", "short") and bot_enabled() and fresh and margin_ok(price) and a[-1] > 0 and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
         d = 1 if ind_dir == "long" else -1
         entry = price + d * SPREAD / 2
-        dist = 2.0 * a[-1]
+        a5 = atr5_of(m5, a[-1])
+        dist = W75_SL_ATR5 * a5
         units = lot_setting() * 100.0
         st["position"] = {"side": ind_dir, "entry": entry,
-                          "sl": entry - d * dist, "tp": entry + d * 1.5 * dist,
-                          "risk_dist": dist, "units": units, "be": False,
+                          **w75_levels(entry, d, a5),
+                          "units": units, "be": False,
                           "opened": int(now_ts),
                           "opened_iso": datetime.fromtimestamp(now_ts, timezone.utc).isoformat(),
                           "vote_score": ind_score, "fx_usdidr": FX}
@@ -463,7 +513,7 @@ def process(st, cs, price, now_ts, m5=()):
         record_entry(st["position"])
         st["entries_today"] += 1
         signal = ind_dir
-        events.append(f"opened {ind_dir} @ {entry:.2f} sl {entry-d*dist:.2f} tp {entry+d*1.5*dist:.2f} vote {ind_score:+d}")
+        events.append(f"opened {ind_dir} @ {entry:.2f} sl {st['position']['sl']:.2f} tp {st['position']['tp']:.2f} w75 vote {ind_score:+d}")
     # Always-open demo: no halt close/entry block. SL/TP/time-exit remain.
     floating = 0.0
     if st["position"]:
@@ -495,7 +545,7 @@ def process(st, cs, price, now_ts, m5=()):
       ("pause","Bot START (tidak di-stop)",not sn["paused"]),
       ("arah",f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator",True),
       ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} — tanpa gate minimum",True),
-      ("sltp","SL 2×ATR + TP RR 1,5 + time-exit 60m",True),
+      ("sltp","Winrate-75: SL 5×ATR5 + TP 1,5×ATR5 + kunci profit +0,1×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus ~20 win kecil)",True),
       ("rsi",f"RSI {(r[-1] if r else 50):.1f} ikut dianalisis — bukan penghalang entry",True),
       ("margin","Margin cukup untuk lot "+f"{lot_setting():.2f}",margin_ok(price)),
       ("posisi","Posisi terbuka" if st["position"] else "Flat — langsung open posisi run ini",True),
