@@ -32,14 +32,27 @@ import json, os, sys, time, urllib.request
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STATE = os.path.join(HERE, "state.json")
+# Multi-pair (Junes 19 Dec 2026: trading BTCUSD + pair selection).
+# One process per symbol; adapter runs XAUUSDm and BTCUSDm each cycle.
+# Pair selection (dashboard -> pair.json: xau|btc|both, default both)
+# gates ENTRY only; open positions keep SL/TP/time management.
+SYMBOL = os.environ.get("BOT_SYMBOL", "XAUUSDm")
+PAIR_CFG = {
+    "XAUUSDm": {"contract": 100.0, "state": "state.json",
+                "market": "market.json", "spread": 0.30, "label": "EMAS"},
+    "BTCUSDm": {"contract": 1.0, "state": "state_btc.json",
+                "market": "market_btc.json", "spread": 6.4, "label": "BITCOIN"},
+}
+CFG = PAIR_CFG.get(SYMBOL, PAIR_CFG["XAUUSDm"])
+CONTRACT = CFG["contract"]
+STATE = os.path.join(HERE, CFG["state"])
 PAUSE = os.path.join(HERE, "PAUSE")
 CONTROL = os.path.join(HERE, "control.json")
-MARKET = os.path.join(HERE, "market.json")
+MARKET = os.path.join(HERE, CFG["market"])
 EXNESS = os.path.join(HERE, "exness.json")
 ENTRY_LOG = os.path.join(HERE, "entry_conditions.jsonl")
 FX = 16700.0  # USDIDR, refreshed in main()
-SPREAD = 0.30
+SPREAD = CFG["spread"]
 SOURCE = "biquote"
 MARKET_TS = 0
 RISK_PCT = 0.005
@@ -199,6 +212,17 @@ def lot_setting():
     except Exception:
         return 0.01
 
+def pair_selection():
+    try:
+        v = str(json.load(open(os.path.join(HERE, "pair.json"))).get("pair", "both"))
+        return v if v in ("xau", "btc", "both") else "both"
+    except Exception:
+        return "both"
+
+def pair_enabled():
+    sel = pair_selection()
+    return sel == "both" or (sel == "xau") == (SYMBOL == "XAUUSDm")
+
 def bot_enabled():
     if os.path.exists(PAUSE):
         return False
@@ -225,7 +249,7 @@ def margin_ok(price):
         if time.time() - datetime.fromisoformat(ex["last_sync"].replace("Z","+00:00")).timestamp() > 300:
             return False  # stale margin data: do not entry blind
         lev = float(ex.get("leverage") or 100)
-        need = lot_setting() * 100 * price * FX / lev
+        need = lot_setting() * CONTRACT * price * FX / lev
         if ex.get("free_margin") is None:
             return False
         return need <= float(ex["free_margin"])
@@ -249,13 +273,18 @@ def atr5_of(m5, fallback_atr1):
     return (fallback_atr1 or 0) * 2.5
 
 def w75_levels(entry, d, atr5):
+    # BTC spread (~6.4) exceeds 0.1xATR5 lock: floor lock above half
+    # spread so locked profit stays positive after spread; trigger
+    # stays beyond lock. Gold unchanged (0.1ATR5 > 0.75xspread).
+    lock = max(W75_LOCK_ATR5 * atr5, 0.75 * SPREAD)
+    trig = max(W75_BE_TRIG_ATR5 * atr5, lock + 0.5 * SPREAD)
     return {
         "sl": entry - d * W75_SL_ATR5 * atr5,
         "tp": entry + d * W75_TP_ATR5 * atr5,
         "risk_dist": W75_SL_ATR5 * atr5,
         "atr5": round(atr5, 3),
-        "be_trig_px": entry + d * W75_BE_TRIG_ATR5 * atr5,
-        "lock_px": entry + d * W75_LOCK_ATR5 * atr5,
+        "be_trig_px": entry + d * trig,
+        "lock_px": entry + d * lock,
         "time_exit_sec": TIME_EXIT_SEC,
     }
 
@@ -316,7 +345,7 @@ def entry_market(cs, price, atr_val, detail, trend, ts, path, side, dist, st):
     want = 1 if side == "long" else -1
     ema20, ema50, vwap = detail.get("ema20"), detail.get("ema50"), detail.get("vwap")
     return {
-        "path": path, "hour_wib": wib.hour, "weekday_wib": wib.weekday(),
+        "symbol": SYMBOL, "path": path, "hour_wib": wib.hour, "weekday_wib": wib.weekday(),
         "session_utc": ("asia" if utc.hour < 7 else "london" if utc.hour < 13
                         else "new_york" if utc.hour < 20 else "late"),
         "in_session": in_session_ts(ts),
@@ -471,7 +500,7 @@ def process(st, cs, price, now_ts, m5=()):
             # Analyze direction first; indicator vote is authoritative.
             sig = _vd
         if (sig != "none" and not st["position"]
-                and a[i] > 0 and bot_enabled() and margin_ok(cl) and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
+                and a[i] > 0 and bot_enabled() and pair_enabled() and margin_ok(cl) and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
             a5 = atr5_of(m5, a[i])
@@ -479,8 +508,9 @@ def process(st, cs, price, now_ts, m5=()):
             # oz; equity IDR. Junes 17 Dec 2026 "Abaikan risk": floor at
             # 1 oz = demo min lot 0.01, even if above the 0.5% budget,
             # so paper PnL matches the demo position actually opened.
-            units = lot_setting() * 100.0  # oz, exactly the web lot setting
-            st["position"] = {"side": sig, "entry": entry,
+            units = lot_setting() * CONTRACT  # exactly the web lot setting
+            st["position"] = {"symbol": SYMBOL, "contract_size": CONTRACT,
+                              "side": sig, "entry": entry,
                               **w75_levels(entry, d, a5),
                               "units": units, "be": False,
                               "opened": bar_end, "vote_score": _vs, "fx_usdidr": FX,
@@ -515,13 +545,14 @@ def process(st, cs, price, now_ts, m5=()):
     st["_indicators"] = ind_detail
     fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60 and now_ts - MARKET_TS < 45
     rsi_ok = True  # RSI is analyzed in the vote, not an entry blocker
-    if (not st["position"] and ind_dir in ("long", "short") and bot_enabled() and fresh and margin_ok(price) and a[-1] > 0 and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
+    if (not st["position"] and ind_dir in ("long", "short") and bot_enabled() and pair_enabled() and fresh and margin_ok(price) and a[-1] > 0 and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
         d = 1 if ind_dir == "long" else -1
         entry = price + d * SPREAD / 2
         a5 = atr5_of(m5, a[-1])
         dist = W75_SL_ATR5 * a5
-        units = lot_setting() * 100.0
-        st["position"] = {"side": ind_dir, "entry": entry,
+        units = lot_setting() * CONTRACT
+        st["position"] = {"symbol": SYMBOL, "contract_size": CONTRACT,
+                          "side": ind_dir, "entry": entry,
                           **w75_levels(entry, d, a5),
                           "units": units, "be": False,
                           "opened": int(now_ts),
@@ -557,14 +588,14 @@ def process(st, cs, price, now_ts, m5=()):
         "entries_today": st["entries_today"],
         "day_pnl_pct": round((st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"]*100,2),
         "halted": (st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"] <= -HALT_PCT,
-        "spread": SPREAD, "atr_needed": 0, "mode": "aggressive-demo",
+        "spread": SPREAD, "atr_needed": 0, "mode": "aggressive-demo", "symbol": SYMBOL, "contract_size": CONTRACT, "pair_selection": pair_selection(),
         "profit_goal": PROFIT_GOAL, "profit_cap_pct": PROFIT_CAP_PCT, "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
         "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(),
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     reasons=[
-      ("mode","Mode selalu open posisi — anti-chase dicabut",True),
+      ("mode",f"Pair {SYMBOL} dipilih ({pair_selection()}) — selalu open posisi, anti-chase dicabut",pair_enabled()),
       ("pause","Bot START (tidak di-stop)",not sn["paused"]),
       ("arah",f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator",True),
       ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} — tanpa gate minimum",True),
@@ -609,7 +640,7 @@ def main():
             st["currency"] = "IDR"; st["rebased_at"] = now.isoformat()
         elif not st["position"] and abs(bal - st["start_equity"]) > 0.01 and not st["trades"]:
             st["equity"] = st["start_equity"] = st["day_start_equity"] = bal
-        elif not st["position"] and ex.get("positions", 1) == 0:
+        elif not st["position"] and not [p for p in ex.get("positions_detail", []) if p.get("symbol") == SYMBOL]:
             # Paper PnL drifts from MT5 fills/spread; anchor to real
             # demo balance whenever both sides are flat.
             delta = bal - st["equity"]
@@ -625,11 +656,14 @@ def main():
         if time.time() - mk["ts"] < 180 and mk["candles_1m"]:
             cs = [tuple(c) for c in mk["candles_1m"] if c[0] + 60 <= time.time()]
             m5 = [tuple(c) for c in mk["candles_5m"]]
-            price = float(mk["price"]); SOURCE = "Exness XAUUSDm"; MARKET_TS = mk["ts"]
+            price = float(mk["price"]); SOURCE = f"Exness {SYMBOL}"; MARKET_TS = mk["ts"]
             if mk.get("spread"):
                 SPREAD = round(float(mk["spread"]), 3)
     except Exception:
         pass
+    if cs is None and SYMBOL != "XAUUSDm":
+        print(json.dumps({"symbol": SYMBOL, "error": "no fresh Exness market data; no entry"}))
+        return
     if cs is None:
         tick = fetch("https://biquote.io/api/XAUUSD")
         price = float(tick["mid"])
@@ -641,7 +675,7 @@ def main():
     tmp=STATE+".tmp"
     with open(tmp,"w") as f: json.dump(st,f)
     os.replace(tmp,STATE)
-    print(json.dumps({"price": price, "source": SOURCE,
+    print(json.dumps({"symbol": SYMBOL, "price": price, "source": SOURCE,
                       "equity_idr": round(st["equity"]),
                       "floating_idr": round(floating),
                       "position": st["position"]["side"] if st["position"] else None,

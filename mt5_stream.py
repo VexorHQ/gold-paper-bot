@@ -15,7 +15,7 @@ import json, os, sys, time, threading
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 STATUS = os.path.join(HERE, ".stream-status.json")
-SYMBOL = os.environ.get("MT5_SYMBOL", "XAUUSDm")
+SYMBOLS = ["XAUUSDm", "BTCUSDm"]  # gold + BTC tick stream (pair selection)
 SESSION = int(time.time() * 1000)  # dashboard resets tick seq on new session
 
 
@@ -76,9 +76,10 @@ def control_listener():
             host, port, path = mq.BROKERS[0]
             ws = mq.WS(host, port, path)
             mq._connect(ws)
-            ws.send(mq._packet(0x82, struct.pack(">H", 3)
+            ws.send(mq._packet(0x82, struct.pack(">H", 4)
                                + mq._str(mq.TOPIC) + b"\x00"
-                               + mq._str(mq.LOT_TOPIC) + b"\x00"))
+                               + mq._str(mq.LOT_TOPIC) + b"\x00"
+                               + mq._str(mq.PAIR_TOPIC) + b"\x00"))
             ws.sock.settimeout(5)  # wake often so PINGREQ goes out before keepalive 30s
             buf = b""
             last_ping = time.time()
@@ -130,6 +131,14 @@ def control_listener():
                                  "updated_by": "dashboard-mqtt-live",
                                  "ts": ts}, indent=2)
                             log("control live:", parts[0])
+                    elif topic == mq.PAIR_TOPIC and parts[0] in ("xau", "btc", "both"):
+                        ppath = os.path.join(HERE, "pair.json")
+                        cur = {}
+                        try: cur = json.load(open(ppath))
+                        except Exception: pass
+                        if ts >= int(cur.get("ts") or 0):
+                            mq.atomic_json(ppath, {"pair": parts[0], "ts": ts})
+                            log("pair live:", parts[0])
                     elif topic == mq.LOT_TOPIC:
                         try:
                             lot = round(float(parts[0]), 2)
@@ -157,9 +166,10 @@ def main():
              "last_tick_ms": 0, "last_bid": None, "last_ask": None}
     seq = [0]
     tick_lock = threading.Lock()
-    last_sent = [0.0, None, None]  # time, bid, ask
-    pending = [None]  # newest tick held by the 50ms coalesce window
-    pending_timer = [None]
+    # Per-symbol coalesce state: BTC ticks must never overwrite gold.
+    last_sent = {s: [0.0, None, None] for s in SYMBOLS}
+    pending = {s: None for s in SYMBOLS}
+    pending_timer = {s: None for s in SYMBOLS}
 
     def write_status():
         tmp = STATUS + ".tmp"
@@ -169,7 +179,7 @@ def main():
         os.replace(tmp, STATUS)
 
     def on_tick(t, _flush=False):
-        if getattr(t, "symbol", "") != SYMBOL:
+        if getattr(t, "symbol", "") not in SYMBOLS:
             return
         with tick_lock:
             _on_tick_locked(t, _flush)
@@ -179,34 +189,36 @@ def main():
         if not _flush:
             stats["ticks"] += 1
         stats["last_tick_ms"] = int(now * 1000)
-        stats["last_bid"], stats["last_ask"] = t.bid, t.ask
+        if t.symbol == "XAUUSDm":
+            stats["last_bid"], stats["last_ask"] = t.bid, t.ask
         # Forward every distinct tick; coalesce bursts <50ms to the
         # newest (browser cannot paint faster anyway).
-        if t.bid == last_sent[1] and t.ask == last_sent[2]:
+        ls = last_sent[t.symbol]
+        if t.bid == ls[1] and t.ask == ls[2]:
             return
-        if now - last_sent[0] < 0.05:
-            pending[0] = t  # trailing edge: send newest after window
-            if pending_timer[0] is None:
-                def _flush():
-                    pending_timer[0] = None
-                    pt, pending[0] = pending[0], None
+        if now - ls[0] < 0.05:
+            pending[t.symbol] = t
+            if pending_timer[t.symbol] is None:
+                def _flush(sym=t.symbol):
+                    pending_timer[sym] = None
+                    pt, pending[sym] = pending[sym], None
                     if pt is not None:
-                        last_sent[0] = 0.0
+                        last_sent[sym][0] = 0.0
                         on_tick(pt, _flush=True)
-                pending_timer[0] = threading.Timer(0.06, _flush)
-                pending_timer[0].daemon = True
-                pending_timer[0].start()
+                pending_timer[t.symbol] = threading.Timer(0.06, _flush)
+                pending_timer[t.symbol].daemon = True
+                pending_timer[t.symbol].start()
             return
         seq[0] += 1
         payload = json.dumps({
             "bid": t.bid, "ask": t.ask, "last": t.last,
             "spread": round(t.ask - t.bid, 3),
             "ts": t.timestamp, "seq": seq[0],
-            "recv_ms": int(now * 1000), "symbol": SYMBOL, "session": SESSION,
+            "recv_ms": int(now * 1000), "symbol": t.symbol, "session": SESSION,
         }).encode()
         if pub.publish(mq.TICK_TOPIC, payload):
             stats["published"] += 1
-            last_sent[0], last_sent[1], last_sent[2] = now, t.bid, t.ask
+            ls[0], ls[1], ls[2] = now, t.bid, t.ask
 
     while True:
         try:
@@ -216,10 +228,11 @@ def main():
             except Exception as e:
                 log("init_trading:", e)
             c.get_symbols()
-            c.subscribe_by_name(SYMBOL)
+            for sym in SYMBOLS:
+                c.subscribe_by_name(sym)
             c.on_tick(on_tick)
             c.start_tick_listener()
-            log("MT5 tick listener live", SYMBOL)
+            log("MT5 tick listener live", SYMBOLS)
             last_retain = 0
             connect_at = time.time()
             ticks_at_connect = stats["ticks"]
@@ -234,7 +247,7 @@ def main():
                         "bid": stats["last_bid"], "ask": stats["last_ask"],
                         "spread": round(stats["last_ask"] - stats["last_bid"], 3),
                         "seq": seq[0], "recv_ms": stats["last_tick_ms"],
-                        "symbol": SYMBOL, "session": SESSION, "retained": True}).encode(),
+                        "symbol": "XAUUSDm", "session": SESSION, "retained": True}).encode(),
                         retain=True)
                 if (time.time() * 1000 - stats["last_tick_ms"] > 20000
                         and stats["ticks"] > 0) or (

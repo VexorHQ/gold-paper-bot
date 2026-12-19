@@ -13,6 +13,7 @@ TOPIC = "goldscalper/vexor/control/9f3ka7x2q8"
 DASH_TOPIC = "goldscalper/vexor/dashboard/9f3ka7x2q8"
 TICK_TOPIC = "goldscalper/vexor/tick/9f3ka7x2q8"
 LOT_TOPIC = "goldscalper/vexor/lot/9f3ka7x2q8"
+PAIR_TOPIC = "goldscalper/vexor/pair/9f3ka7x2q8"
 # EMQX first: it is the broker that reliably answers from the VM.
 # Reading every broker serially was the main realtime lag (~20s/run).
 BROKERS = [("broker.emqx.io", 8084, "/mqtt"),
@@ -223,6 +224,21 @@ if __name__ == "__main__":
                         atomic_json(lp, {"lot": lot, "ts": ts})
             except Exception:
                 pass
+        def _pair_sync():
+            try:
+                v, _h = read(PAIR_TOPIC, wait=1, fallback=False)
+                parts = (v or "").split(":")
+                if parts[0] in ("xau", "btc", "both"):
+                    ts = int(parts[1]) if len(parts) > 1 else 0
+                    pp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pair.json")
+                    cur = {}
+                    try: cur = json.load(open(pp))
+                    except Exception: pass
+                    if ts >= int(cur.get("ts") or 0):
+                        atomic_json(pp, {"pair": parts[0], "ts": ts})
+            except Exception:
+                pass
+        _pair_thread = _TPE(max_workers=1).submit(_pair_sync)
         _lot_thread = _TPE(max_workers=1).submit(_lot_sync)
         # Apply retained control to control.json; print result JSON.
         here = os.path.dirname(os.path.abspath(__file__))
@@ -237,7 +253,7 @@ if __name__ == "__main__":
         except Exception: retained_ts = 0
         if retained_ts > int(time.time()) + 300:
             print(json.dumps({"ok": False, "error": "control ts in future, ignored"}))
-            try: _lot_thread.result(timeout=8)
+            try: _lot_thread.result(timeout=8); _pair_thread.result(timeout=8)
             except Exception: pass
             sys.exit(0)
         if val in ("start", "stop"):
@@ -248,7 +264,7 @@ if __name__ == "__main__":
             if retained_ts and int(cur.get("ts") or 0) > retained_ts:
                 print(json.dumps({"ok": True, "value": val, "broker": host,
                                   "note": "stale retained ignored, newer control kept"}))
-                try: _lot_thread.result(timeout=8)
+                try: _lot_thread.result(timeout=8); _pair_thread.result(timeout=8)
                 except Exception: pass
                 sys.exit(0)
             # Always advance ts, even when enabled is unchanged: otherwise
@@ -262,7 +278,7 @@ if __name__ == "__main__":
             print(json.dumps({"ok": True, "value": val, "broker": host}))
         else:
             print(json.dumps({"ok": True, "value": val, "broker": host, "note": "no retained control"}))
-        try: _lot_thread.result(timeout=8)
+        try: _lot_thread.result(timeout=8); _pair_thread.result(timeout=8)
         except Exception: pass
     else:
         print(read())

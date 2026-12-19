@@ -15,3 +15,6 @@ dashboard.json
 lot.json
 control.json
 entry_conditions.jsonl
+state_btc.json
+market_btc.json
+pair.json

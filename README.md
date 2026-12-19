@@ -1,4 +1,4 @@
-# Gold Scalper — bot XAUUSD demo Exness MT5
+# Gold Scalper — bot XAUUSD + BTCUSD demo Exness MT5
 
 Bot scalping agresif demo: data candle/tick langsung dari Exness
 XAUUSDm via mt5direct, voting 16 indikator, selalu open posisi saat
@@ -26,3 +26,12 @@ return/range 5-60m, posisi dalam range 60m, spread, lot) ke
 entry_conditions.jsonl (lokal) dan ke posisi/trade (entry_id+market)
 untuk analisis penyebab loss per kondisi market. Pencatatan saja,
 tidak mengubah strategi.
+
+Pair (19 Des 2026, perintah Junes): XAUUSDm (contract 100) dan
+BTCUSDm (contract 1, spread ~6,4, jalan akhir pekan) trading paralel,
+state terpisah (state.json / state_btc.json), satu posisi per pair.
+Dashboard punya pilihan pair EMAS / BTC / KEDUANYA (default keduanya):
+pilihan mengontrol pair yang boleh entry baru via MQTT pair topic;
+posisi pair lain tetap dikelola SL/TP. Strategi voting + winrate-75
+sama, jarak SL/TP skala ATR5 tiap pair; kunci profit BTC difloor di
+atas spread. BELUM backtest BTC — strategi dituning di emas.

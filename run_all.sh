@@ -33,7 +33,12 @@ EXNESS_LIVE_ORDERS=1 timeout 60 .venv/bin/python exness_adapter.py all >> .adapt
 echo "$(date -u +%FT%TZ) total_s=$(( $(date +%s) - T_START ))" >> .timing.log
 tail -n 200 .timing.log > .timing.tmp && mv .timing.tmp .timing.log
 tail -c 200000 .adapter.log > .adapter.tmp && mv .adapter.tmp .adapter.log
-python3 -c "import json,os;json.dump({'state':json.load(open('state.json')),'exness':json.load(open('exness.json'))},open('dashboard.json.tmp','w'));os.replace('dashboard.json.tmp','dashboard.json')" 2>/dev/null || true
+python3 -c "
+import json,os
+d={'state':json.load(open('state.json')),'exness':json.load(open('exness.json'))}
+try: d['state_btc']=json.load(open('state_btc.json'))
+except Exception: pass
+json.dump(d,open('dashboard.json.tmp','w'));os.replace('dashboard.json.tmp','dashboard.json')" 2>/dev/null || true
 # Publish state to the `state` branch only: committing state to main every
 # ~30s saturates GitHub Pages builds and the dashboard code never deploys.
 WT=~/workspace/gold-paper-bot-state
@@ -49,9 +54,9 @@ fi
 if [ -d "$WT" ]; then
   git -C "$WT" checkout -q state 2>/dev/null || git -C "$WT" checkout -q -B state 2>/dev/null || true
   git -C "$WT" branch -q --set-upstream-to=origin/state state 2>/dev/null || true
-  cp state.json exness.json dashboard.json "$WT"/ 2>/dev/null || true
-  if ! git -C "$WT" diff --quiet -- state.json exness.json dashboard.json; then
-    git -C "$WT" add state.json exness.json dashboard.json
+  cp state.json state_btc.json exness.json dashboard.json "$WT"/ 2>/dev/null || true
+  if ! git -C "$WT" diff --quiet -- state.json state_btc.json exness.json dashboard.json; then
+    git -C "$WT" add state.json state_btc.json exness.json dashboard.json
     git -C "$WT" -c user.name=VexorHQ -c user.email=vexordev@proton.me commit -qm "gold scalper state" || true
     git -C "$WT" pull --rebase -q 2>/dev/null || true
     if git -C "$WT" push -q origin state 2>/dev/null || git -C "$WT" push -q origin state; then

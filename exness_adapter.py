@@ -24,6 +24,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER = os.environ.get("MT5_SERVER", "Exness-MT5Trial7")
 LOGIN = os.environ.get("MT5_LOGIN", "")
 SYMBOL = os.environ.get("MT5_SYMBOL", "XAUUSDm")
+# Multi-pair: gold + BTC run in one adapter cycle (one MT5 connection,
+# one status write) so neither overwrites the other's state/dashboard.
+PAIRS = [
+    {"symbol": "XAUUSDm", "state": "state.json", "market": "market.json", "prefix": "GS-"},
+    {"symbol": "BTCUSDm", "state": "state_btc.json", "market": "market_btc.json", "prefix": "GB-"},
+]
 SESSION = os.path.join(HERE, ".exness-session.json")
 STATE = os.path.join(HERE, "state.json")
 EXNESS_STATUS = os.path.join(HERE, "exness.json")
@@ -160,14 +166,15 @@ def lots_for(c, equity, dist, fx=16700.0):
     return 0.01, budget
 
 
-def capture_tick(c, wait=3.0):
+def capture_tick(c, wait=3.0, symbol=None):
+    symbol = symbol or SYMBOL
     """Latest MT5 tick (bid/ask) for SYMBOL, straight from Exness."""
     ticks = []
     def on_tick(t):
-        if getattr(t, "symbol", "") == SYMBOL:
+        if getattr(t, "symbol", "") == symbol:
             ticks.append(t)
     try:
-        c.get_symbols(); c.subscribe_by_name(SYMBOL)
+        c.get_symbols(); c.subscribe_by_name(symbol)
         c.on_tick(on_tick); c.start_tick_listener()
         deadline = time.time() + wait
         while time.time() < deadline and not ticks:
@@ -322,11 +329,16 @@ def write_status(c, result):
         # One consistent snapshot: capture the MT5 tick first, then align
         # each position's current price/profit to that exact tick, so
         # price, floating and equity on the dashboard never disagree.
-        tick = capture_tick(c, wait=1.5)
+        ticks = {pr["symbol"]: capture_tick(c, wait=1.2, symbol=pr["symbol"])
+                 for pr in PAIRS}
+        tick = ticks.get("XAUUSDm")
         pos_detail = [position_detail(p) for p in positions]
-        if tick and fx:
+        if fx:
             for pd_ in pos_detail:
-                cur = tick["bid"] if pd_["type"] == "BUY" else tick["ask"]
+                tk = ticks.get(pd_["symbol"])
+                if not tk:
+                    continue
+                cur = tk["bid"] if pd_["type"] == "BUY" else tk["ask"]
                 sign = 1 if pd_["type"] == "BUY" else -1
                 pd_["profit"] = round(pd_["profit"] + sign * (cur - pd_["price_current"])
                                       * pd_["volume"] * pd_.get("contract_size", 100) * fx, 2)
@@ -399,7 +411,8 @@ def write_status(c, result):
             "server": SERVER,
             "account_login_masked": masked_login(),
             "auth_method": "session_token",
-            "symbol": SYMBOL,
+            "symbol": " + ".join(pr["symbol"] for pr in PAIRS),
+            "symbols": [pr["symbol"] for pr in PAIRS],
             "balance": acc.account.balance,
             "credit": acc.account.credit,
             "equity": round(equity,2),
@@ -418,7 +431,7 @@ def write_status(c, result):
                 round(sum(d.get("net_profit", d.get("profit", 0)) for d in deals), 2)),
             "history_stats": hist_stats or prev_status.get("history_stats"),
             "deals_fetched_at": deals_fetched_at,
-            "tick": tick,
+            "tick": tick, "ticks": ticks,
             "last_sync": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "sync_seq": int(time.time() * 1000),
             "mode": result.get("mode"),
@@ -456,30 +469,34 @@ def write_status(c, result):
     # Stream straight to the dashboard over MQTT retained: GitHub raw
     # CDN cache + Pages made the page lag ~1 minute behind MT5.
     try:
-        st = json.load(open(STATE))
-        snap = dict(st.get("snapshot") or {})
-        snap.pop("candles", None)
-        slim_state = {k: st.get(k) for k in
-                      ("equity", "position", "entries_today", "day")}
-        slim_state["snapshot"] = snap
+        def slim(state_file):
+            st = json.load(open(os.path.join(HERE, state_file)))
+            snap = dict(st.get("snapshot") or {})
+            snap.pop("candles", None)
+            out = {k: st.get(k) for k in
+                   ("equity", "position", "entries_today", "day")}
+            out["snapshot"] = snap
+            return out
         import mqtt_control
         mqtt_control.publish_json(
-            {"state": slim_state, "exness": status,
-             "published_at": int(time.time())})
+            {"state": slim("state.json"), "state_btc": slim("state_btc.json"),
+             "exness": status, "published_at": int(time.time())})
     except Exception:
         pass
     return status
 
 
-def feed(c):
-    """Latest Exness data -> market.json (bot signal source) + status."""
-    c.get_symbols(); c.subscribe_by_name(SYMBOL); time.sleep(0.3)
+def feed(c, symbol=None, market_file=None):
+    """Latest Exness data -> market file (bot signal source) + status."""
+    symbol = symbol or SYMBOL
+    market_path = os.path.join(HERE, market_file) if market_file else MARKET
+    c.get_symbols(); c.subscribe_by_name(symbol); time.sleep(0.3)
     def conv(cs): return [[int(x.time), x.open, x.high, x.low, x.close] for x in cs]
-    m1 = conv(c.get_candles(SYMBOL, "M1", 300))
-    m5 = conv(c.get_candles(SYMBOL, "M5", 288))
+    m1 = conv(c.get_candles(symbol, "M1", 300))
+    m5 = conv(c.get_candles(symbol, "M5", 288))
     acc = account_summary(c)
-    tick = capture_tick(c, wait=1.0)
-    data = {"ts": int(time.time()), "source": "Exness XAUUSDm",
+    tick = capture_tick(c, wait=1.0, symbol=symbol)
+    data = {"ts": int(time.time()), "source": f"Exness {symbol}", "symbol": symbol,
             "price": ((tick["bid"] + tick["ask"]) / 2 if tick
                       else (m1[-1][4] if m1 else None)),
             "spread": tick["spread"] if tick else None,
@@ -487,17 +504,19 @@ def feed(c):
             "ask": tick["ask"] if tick else None, "candles_1m": m1,
             "candles_5m": m5, "balance": acc.account.balance,
             "equity": acc.equity, "currency": acc.account.currency}
-    tmp = MARKET + ".tmp"
+    tmp = market_path + ".tmp"
     with open(tmp, "w") as f: json.dump(data, f)
-    os.replace(tmp, MARKET)
-    return {"mode": "feed", "price": data["price"],
+    os.replace(tmp, market_path)
+    return {"mode": "feed", "symbol": symbol, "price": data["price"],
             "balance": data["balance"], "bars_1m": len(m1)}
 
 
-def sync(c):
+def sync(c, symbol=None, state_file=None, prefix="GS-"):
+    symbol = symbol or SYMBOL
+    state_path = os.path.join(HERE, state_file) if state_file else STATE
     if os.environ.get("EXNESS_LIVE_ORDERS") != "1":
         return {"mode": "sync-blocked", "reason": "EXNESS_LIVE_ORDERS != 1"}
-    with open(STATE) as f:
+    with open(state_path) as f:
         st = json.load(f)
     paper = st.get("position")
     # Refresh the position book from the server before deciding: the
@@ -507,9 +526,9 @@ def sync(c):
         c.init_trading()
     except Exception:
         pass
-    real = [p for p in c.get_positions() if getattr(p, "symbol", "") == SYMBOL]
-    gs = [p for p in real if str(getattr(p, "comment", "")).startswith("GS-")]
-    tag = f"GS-{int(paper['opened'])}" if paper else None
+    real = [p for p in c.get_positions() if getattr(p, "symbol", "") == symbol]
+    gs = [p for p in real if str(getattr(p, "comment", "")).startswith(prefix)]
+    tag = f"{prefix}{int(paper['opened'])}" if paper else None
     matching = [p for p in gs if p.comment == tag]
     if paper and not matching:
         # Comment can be lost/rewritten by server; a same-direction
@@ -532,7 +551,7 @@ def sync(c):
     stale_failed = False
     for p in stale:
         try:
-            res = c.close_position(SYMBOL, p.ticket, pos_type=p.type or "BUY")
+            res = c.close_position(symbol, p.ticket, pos_type=p.type or "BUY")
             # Close is async: retcode ok but the position can still be
             # on the book for ~60-90s (seen 18 Dec 2026: new position
             # opened while the time-exit position was still closing,
@@ -570,6 +589,7 @@ def sync(c):
             # GS tag — match by position_id of the tagged IN deal.
             tagged_ids = {d.position_id for d in raw
                           if getattr(d, "comment", "") == tag
+                          and getattr(d, "symbol", symbol) == symbol
                           and getattr(d, "entry", "") == "IN"}
             out_deals = [d for d in raw
                          if getattr(d, "entry", "") == "OUT"
@@ -577,7 +597,7 @@ def sync(c):
             closed_tag = bool(out_deals)
         except Exception:
             pass
-        tick = capture_tick(c, wait=1.0)
+        tick = capture_tick(c, wait=1.0, symbol=symbol)
         beyond = False
         if tick:
             mid = (tick["bid"] + tick["ask"]) / 2
@@ -604,10 +624,10 @@ def sync(c):
             st["trades"] = (st.get("trades") or []) + [trade]
             st["equity"] = round(st.get("equity", 0) + pnl, 2)
             st["position"] = None
-            tmp = STATE + ".tmp"
+            tmp = state_path + ".tmp"
             with open(tmp, "w") as f:
                 json.dump(st, f)
-            os.replace(tmp, STATE)
+            os.replace(tmp, state_path)
             events.append(
                 f"MT5 already closed {tag} ({reason} @ {exit_px:.3f}, "
                 f"pnl Rp{pnl:,.0f}); paper closed to match, "
@@ -631,30 +651,30 @@ def sync(c):
             st["trades"] = (st.get("trades") or []) + [trade]
             st["equity"] = round(st.get("equity", 0) + pnl, 2)
             st["position"] = None
-            tmp = STATE + ".tmp"
+            tmp = state_path + ".tmp"
             with open(tmp, "w") as fh:
                 json.dump(st, fh)
-            os.replace(tmp, STATE)
+            os.replace(tmp, state_path)
             events.append(f"price beyond SL/TP; paper closed {trade['reason']} @ {exit_px:.2f} pnl Rp{pnl:,.0f}, fresh entry next run")
             return {"mode": "sync-live-demo", "events": events,
                     "paper_position": None, "real_positions": len(real)}
         # Volume from the paper position itself, not lot.json re-read:
         # changing lot between entry and sync must not desync MT5.
-        lots = round(min(0.10, max(0.01, float(paper.get("units", 1)) / 100.0)), 2)
+        lots = round(min(0.10, max(0.01, float(paper.get("units", 1)) / float(paper.get("contract_size") or 100.0))), 2)
         budget = st["equity"] * RISK_PCT
         if not tick:
             events.append("skip open: no MT5 tick to validate SL/TP")
             return {"mode": "sync-live-demo", "events": events,
                     "paper_position": paper["side"], "real_positions": len(real)}
         fn = c.buy if paper["side"] == "long" else c.sell
-        res = fn(SYMBOL, lots, sl=round(paper["sl"], 2),
+        res = fn(symbol, lots, sl=round(paper["sl"], 2),
                  tp=round(paper["tp"], 2), comment=tag)
         try:
             c.init_trading()
         except Exception:
             pass
         opened = [q for q in c.get_positions()
-                  if getattr(q, "symbol", "") == SYMBOL
+                  if getattr(q, "symbol", "") == symbol
                   and str(getattr(q, "comment", "")) == tag]
         if opened or retcode_ok(res):
             events.append(f"opened demo {paper['side']} {lots} lot sl {paper['sl']:.2f} tp {paper['tp']:.2f} (risk cap ignored per Junes, budget Rp{budget:,.0f}): {res}")
@@ -665,7 +685,7 @@ def sync(c):
         want_sl = round(paper["sl"], 2)  # winrate-75: paper sl = lock level once armed
         if abs((p.sl or 0) - want_sl) > 0.005 or abs((p.tp or 0) - round(paper["tp"], 2)) > 0.005:
             try:
-                res = c.modify_sl_tp(SYMBOL, p.ticket, sl=want_sl,
+                res = c.modify_sl_tp(symbol, p.ticket, sl=want_sl,
                                      tp=round(paper["tp"], 2))
                 events.append("SL/TP synced to MT5" if retcode_ok(res)
                               else f"sl/tp sync FAILED: {res}")
@@ -708,19 +728,38 @@ def _main(c, mode, t0, timing):
     timing["init"] = round(time.time() - t0, 2)
     if mode == "all":
         import subprocess
-        f = feed(c); timing["feed"] = round(time.time() - t0, 2)
-        try:
-            bot = subprocess.run([sys.executable, os.path.join(HERE, "bot.py")],
-                                 capture_output=True, text=True, timeout=60)
-            bot_out = (bot.stdout or "").strip()[-300:]
-            if bot.returncode != 0:
-                bot_out = "BOT ERROR rc=%s %s" % (
-                    bot.returncode, (bot.stderr or bot.stdout or "")[-300:])
-        except Exception as e:
-            bot_out = "BOT ERROR %s" % e
+        feeds, bots, syncs = {}, {}, {}
+        for pr in PAIRS:
+            try:
+                feeds[pr["symbol"]] = feed(c, pr["symbol"], pr["market"])
+            except Exception as e:
+                feeds[pr["symbol"]] = {"error": str(e)[:200]}
+        timing["feed"] = round(time.time() - t0, 2)
+        for pr in PAIRS:
+            try:
+                bot = subprocess.run(
+                    [sys.executable, os.path.join(HERE, "bot.py")],
+                    capture_output=True, text=True, timeout=60,
+                    env={**os.environ, "BOT_SYMBOL": pr["symbol"]})
+                out = (bot.stdout or "").strip()[-300:]
+                if bot.returncode != 0:
+                    out = "BOT ERROR rc=%s %s" % (
+                        bot.returncode, (bot.stderr or bot.stdout or "")[-300:])
+            except Exception as e:
+                out = "BOT ERROR %s" % e
+            bots[pr["symbol"]] = out
         timing["bot"] = round(time.time() - t0, 2)
-        result = sync(c); timing["sync"] = round(time.time() - t0, 2)
-        result["feed"] = f; result["bot"] = bot_out
+        events = []
+        for pr in PAIRS:
+            try:
+                r = sync(c, pr["symbol"], pr["state"], pr["prefix"])
+            except Exception as e:
+                r = {"mode": "sync-error", "events": [f"{pr['symbol']} sync error: {e}"]}
+            syncs[pr["symbol"]] = r
+            events += [f"[{pr['symbol']}] {e}" for e in r.get("events", [])]
+        timing["sync"] = round(time.time() - t0, 2)
+        result = {"mode": "sync-live-demo", "events": events,
+                  "feed": feeds, "bot": bots, "syncs": syncs}
         stt = write_status(c, result)
         timing["status"] = round(time.time() - t0, 2)
         print(json.dumps({"mode": result.get("mode"),
