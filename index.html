@@ -237,6 +237,98 @@ tbody tr{transition:background .2s}
 .hero[data-pair="btc"] .particle.p2{background:#7db8ff;box-shadow:0 0 14px #4d9fff}
 
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* ===== v26 precision terminal (JarvisAI gpt-6.1-sol) ===== */
+:root{--bg:#0B0D10;--surface:#14171C;--elev:#1C2027;--line:#292E37;--txt:#F5F7FA;--mut:#9CA6B5;--gold:#E7BD65;--btc:#FF974D;--grn:#4DD6A0;--red:#FF7386;--spring:cubic-bezier(.34,1.45,.4,1)}
+body{background:var(--bg)}body::before{display:none}
+aside{background:var(--bg);backdrop-filter:none;border-right:1px solid var(--line)}
+.logo span{background:none;-webkit-text-fill-color:var(--gold);color:var(--gold)}
+.nav a{border-radius:12px}.nav a.on{background:var(--elev);box-shadow:inset 0 0 0 1px var(--line);color:var(--txt)}
+.nav svg{stroke:var(--mut)}.nav a.on svg{stroke:var(--gold)}
+.top{background:rgba(11,13,16,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);padding:12px 2px}
+.badge{background:transparent;color:var(--mut);border-color:var(--line)}
+#clock{background:transparent}
+.pagehead h2{font-size:28px;font-weight:700;letter-spacing:-.02em}
+.pagehead .sub{background:transparent;border-color:var(--line);color:var(--mut)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:16px;box-shadow:none}
+.hero{background:var(--surface);border-color:var(--line);border-radius:20px;padding:16px}
+.hero::after{display:none}
+.hero[data-pair="btc"]{background:var(--surface);border-color:rgba(255,151,77,.45)}
+.hero .scene3d{height:84px;margin:0}
+.price{font-size:44px;font-weight:650;letter-spacing:-.03em;min-height:48px;text-shadow:none}
+#spark{height:52px}
+.chip{background:var(--elev);border-color:var(--line);border-radius:12px}
+.q3 .card{border-left:1px solid var(--line);padding:14px 16px}
+.stats>*{background:var(--elev);border-color:var(--line);border-radius:14px}
+.btn{border-radius:14px;min-height:50px;font-size:15px;font-weight:650}
+.btn.start{background:var(--grn);color:#06251A;box-shadow:none}
+.btn.stop{background:var(--red);color:#2B0A10;box-shadow:none}
+.filters button{background:transparent;border-color:var(--line)}
+.filters button.on{background:var(--txt);color:#0B0D10}
+/* pair segmented control */
+[data-page="harga"] .pagehead{order:0}
+#pair-card{order:1;padding:6px;border-radius:16px;background:var(--surface)}
+#pair-card>b,#pair-card>.sub:first-of-type{display:none}
+#pair-card .pair-btn{background:transparent!important;color:var(--mut)!important;box-shadow:none!important;border:0;border-radius:12px;min-height:44px!important;font-size:13px;transition:transform .22s var(--spring),background .22s,color .22s,opacity .22s}
+#pair-card .pair-btn.on{background:var(--elev);color:var(--txt)!important;box-shadow:inset 0 0 0 1px var(--line)!important;transform:scale(1.02)}
+#pair-status{font-size:12px;text-align:center}
+[data-page="harga"] .hero{order:2}
+#btc-card{order:3}
+[data-page="harga"] .controls{order:4}
+[data-page="harga"] #control-status{order:5}
+[data-page="harga"] .q3{order:6}
+[data-page="harga"]>.grid{order:7}
+[data-page="harga"] .lotcard{order:8}
+[data-page="harga"] .warn{order:9}
+.page.active>*{animation-duration:.38s}
+@media(max-width:760px){
+ main{padding-left:16px;padding-right:16px}
+ .price{font-size:42px;min-height:46px}
+ .hero .scene3d{height:80px}
+ .q3{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+ .q3 .card{padding:12px}.q3 .v{font-size:13px}.q3 .k{font-size:9px}
+ .bottomnav{left:0;right:0;bottom:0;border-radius:0;border:0;border-top:1px solid var(--line);background:rgba(11,13,16,.96);backdrop-filter:blur(10px);padding:6px 8px calc(6px + env(safe-area-inset-bottom));box-shadow:none;position:fixed}
+ .bottomnav .navcapsule{position:absolute;top:6px;left:8px;width:calc((100% - 16px)/5);height:52px;border-radius:14px;background:var(--elev);box-shadow:inset 0 0 0 1px var(--line);transition:transform .34s var(--spring);pointer-events:none}
+ .bottomnav a{position:relative;z-index:1;background:transparent!important;box-shadow:none!important;color:var(--mut);min-height:52px;border-radius:14px}
+ .bottomnav a.on{color:var(--gold);transform:none}
+ .bottomnav a.on svg{transform:translateY(-2px) scale(1.18)}
+}
+
+/* ===== v27 significant animation (JarvisAI gpt-6.1-sol choreography) ===== */
+.hero .scene3d{height:72px}
+@keyframes pageSlideR{from{opacity:0;transform:translate3d(36px,0,0)}to{opacity:1;transform:none}}
+@keyframes pageSlideL{from{opacity:0;transform:translate3d(-36px,0,0)}to{opacity:1;transform:none}}
+body[data-dir="r"] .page.active{animation:pageSlideR .38s cubic-bezier(.22,1,.36,1)}
+body[data-dir="l"] .page.active{animation:pageSlideL .38s cubic-bezier(.22,1,.36,1)}
+@keyframes cardRise{from{opacity:0;transform:translate3d(0,32px,0) scale(.96)}60%{opacity:1}to{opacity:1;transform:none}}
+.page.active>*{animation:cardRise .44s cubic-bezier(.22,1,.36,1) backwards}
+.page.active>*:nth-child(2){animation-delay:.045s}.page.active>*:nth-child(3){animation-delay:.09s}
+.page.active>*:nth-child(4){animation-delay:.135s}.page.active>*:nth-child(5){animation-delay:.18s}
+.page.active>*:nth-child(6){animation-delay:.225s}.page.active>*:nth-child(7){animation-delay:.27s}
+.page.active>*:nth-child(8){animation-delay:.315s}.page.active>*:nth-child(n+9){animation-delay:.36s}
+@keyframes heroHandoff{0%{opacity:0;transform:translate3d(0,28px,0) scale(.985)}100%{opacity:1;transform:none}}
+.hero.handoff{animation:heroHandoff .42s cubic-bezier(.22,1,.36,1)}
+@keyframes coinFlip{0%{transform:rotateY(0) scale(1)}45%{transform:rotateY(162deg) scale(.92)}100%{transform:rotateY(360deg) scale(1)}}
+.hero .scene3d.flip{animation:coinFlip .6s cubic-bezier(.22,1,.36,1);transform-style:preserve-3d}
+@keyframes tickUp{0%{transform:translate3d(0,10px,52px) scale(1.03)}100%{transform:translateZ(52px) scale(1)}}
+@keyframes tickDn{0%{transform:translate3d(0,-10px,52px) scale(1.03)}100%{transform:translateZ(52px) scale(1)}}
+.price.tickpop.up{animation:tickUp .26s cubic-bezier(.16,1,.3,1)}
+.price.tickpop.dn{animation:tickDn .26s cubic-bezier(.16,1,.3,1)}
+@keyframes navPop{0%{transform:translateY(0) scale(1)}45%{transform:translateY(-5px) scale(1.28)}100%{transform:translateY(-2px) scale(1.18)}}
+.bottomnav a.on svg{animation:navPop .3s cubic-bezier(.34,1.6,.4,1)}
+.bottomnav .navcapsule{transition:transform .36s cubic-bezier(.34,1.35,.4,1)}
+.btn{transition:transform .12s ease-out,opacity .15s,background .32s}
+.btn:active{transform:scale(.96)}
+.meter i{transition:left .5s cubic-bezier(.22,1,.36,1)}
+.sltp i{transition:left .45s cubic-bezier(.34,1.35,.4,1)}
+.chip b,.stats .v,.grid .v{transition:transform .24s cubic-bezier(.16,1,.3,1)}
+@keyframes statPop{0%{transform:scale(1.06)}100%{transform:scale(1)}}
+.stats>*{animation:cardRise .44s cubic-bezier(.22,1,.36,1) backwards}
+.stats>*:nth-child(2){animation-delay:.04s}.stats>*:nth-child(3){animation-delay:.08s}.stats>*:nth-child(4){animation-delay:.12s}
+.stats>*:nth-child(5){animation-delay:.16s}.stats>*:nth-child(6){animation-delay:.2s}.stats>*:nth-child(7){animation-delay:.24s}
+.stats>*:nth-child(8){animation-delay:.28s}.stats>*:nth-child(9){animation-delay:.32s}.stats>*:nth-child(10){animation-delay:.36s}
+.vote{animation:cardRise .4s cubic-bezier(.22,1,.36,1) backwards}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head><body><div class="layout">
 <aside><div class="logo">Gold <span>Scalper</span></div>
 <nav class="nav">
@@ -280,7 +372,7 @@ tbody tr{transition:background .2s}
 <div class="card"><div class="k">3 · Status entry agresif?</div><div class="v" id="q-why" style="font-size:15px">—</div></div>
 </div>
 
-<div class="card" style="margin:0 0 12px"><b>Pilih pair</b>
+<div class="card" id="pair-card" style="margin:0 0 12px"><b>Pilih pair</b>
 <div class="sub" style="margin:4px 0 10px">Pair terpilih boleh entry baru; posisi pair lain tetap dikelola SL/TP sampai tutup. Keduanya = emas + BTC jalan paralel.</div>
 <div style="display:flex;gap:8px;flex-wrap:wrap">
 <button class="btn start pair-btn" data-pair="xau" type="button" style="flex:1;min-height:48px">EMAS · XAUUSD</button>
@@ -382,7 +474,7 @@ tbody tr{transition:background .2s}
 
 </section>
 </main></div>
-<nav class="bottomnav">
+<nav class="bottomnav"><span class="navcapsule" aria-hidden="true"></span>
 <a class="on" data-page-link="harga" href="#harga"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 4"/></svg>Harga</a>
 <a data-page-link="statistik" href="#statistik"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Statistik</a>
 <a data-page-link="indikator" href="#indikator"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Indikator</a>
@@ -578,11 +670,11 @@ function renderBtcState(s){if(!s)return;lastStateBtc=s;const sn=s.snapshot||{};c
  if(pairSel==='btc'&&sn.indicators){renderVotes(ind);
   $('indicators').textContent='BTCUSDm · Vote '+(ind.score>0?'+':'')+ind.score+'/'+ind.total+' · '+(sn.trend||'').toUpperCase()+' · RSI '+(sn.rsi??'—')+' · ATR '+(sn.atr??'—');}}
 function renderPair(){document.querySelectorAll('.pair-btn').forEach(b=>{
-  const on=b.dataset.pair===pairSel;b.style.outline=on?'3px solid #e8b93e':'';b.style.opacity=on?'1':'.55';});
+  const on=b.dataset.pair===pairSel;b.classList.toggle('on',on);b.style.outline='';b.style.opacity=on?'1':'.75';});
  $('pair-status').textContent='Pair aktif: '+(pairSel==='xau'?'EMAS saja (XAUUSDm)':pairSel==='btc'?'BTC saja (BTCUSDm)':'KEDUANYA (XAUUSDm + BTCUSDm)');
  $('hero-sym').textContent=pairSel==='btc'?'BTCUSDm · BITCOIN · MT5 EXNESS':'XAUUSDm · EMAS · MT5 EXNESS';
  $('harga-card').dataset.pair=pairSel;
- $('btc-card').style.display=pairSel==='xau'?'none':'';tickHist.length=0;}
+ $('btc-card').style.display=pairSel==='xau'?'none':'';tickHist.length=0;var hc=$('harga-card');hc.classList.remove('handoff');void hc.offsetWidth;hc.classList.add('handoff');var sc=document.querySelector('.scene3d');if(sc){sc.classList.remove('flip');void sc.offsetWidth;sc.classList.add('flip');}}
 document.querySelectorAll('.pair-btn').forEach(b=>b.addEventListener('click',async()=>{
  pairSel=b.dataset.pair;try{localStorage.setItem('gs_pair',pairSel)}catch(e){}
  renderPair();if(lastEx)renderExness(lastEx);if(lastStateBtc)renderBtcState(lastStateBtc);
@@ -943,5 +1035,12 @@ fresh();setInterval(fresh,60000);
     gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLES,0,3);}
   requestAnimationFrame(frame);
 })();
+</script>
+
+<script>
+(function(){var pages=['harga','statistik','indikator','riwayat','akun'];
+var last=0;function move(){var h=(location.hash||'#harga').replace('#','');var i=Math.max(0,pages.indexOf(h));document.body.dataset.dir=i>=last?'r':'l';last=i;
+ var c=document.querySelector('.navcapsule');if(c)c.style.transform='translateX('+(i*100)+'%)';}
+addEventListener('hashchange',move);addEventListener('resize',move);move();setTimeout(move,60);})();
 </script>
 </body></html>
