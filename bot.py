@@ -39,9 +39,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SYMBOL = os.environ.get("BOT_SYMBOL", "XAUUSDm")
 PAIR_CFG = {
     "XAUUSDm": {"contract": 100.0, "state": "state.json",
-                "market": "market.json", "spread": 0.30, "label": "EMAS"},
+                "market": "market.json", "spread": 0.30, "label": "EMAS",
+                # Gold winrate-75 levels unchanged (18 Dec 2026).
+                "sl_atr5": 5.0, "tp_atr5": 1.5,
+                "be_trig_atr5": 0.2, "lock_atr5": 0.1},
     "BTCUSDm": {"contract": 1.0, "state": "state_btc.json",
-                "market": "market_btc.json", "spread": 6.4, "label": "BITCOIN"},
+                "market": "market_btc.json", "spread": 6.4, "label": "BITCOIN",
+                # BTC candidate applied 19 Dec 2026 on Junes ACC
+                # (BTC-WINRATE75-RESEARCH.md: M1 wr 84.8% PF 1.21,
+                # M5 wr 76.2% PF 1.07, both halves positive).
+                # Applies to NEW BTC entries only; open position keeps
+                # its stored SL/TP/lock. Observe 100 opens / max 25
+                # losses on MT5 before calling it proven.
+                "sl_atr5": 4.0, "tp_atr5": 1.5,
+                "be_trig_atr5": 0.5, "lock_atr5": 0.25},
 }
 CFG = PAIR_CFG.get(SYMBOL, PAIR_CFG["XAUUSDm"])
 CONTRACT = CFG["contract"]
@@ -61,11 +72,12 @@ PROFIT_GOAL = "maximize"  # Junes 18 Dec 2026: profit sebanyak-banyaknya
 PROFIT_CAP_PCT = None     # no 20-50% (or any %) profit cap / profit halt
 SL_COOLDOWN_SEC = 0  # always-open: no waiting after SL
 TIME_EXIT_SEC = 10*60*60  # winrate-75 config: 10h time-exit (backtest TE600m)
-# Winrate-75 distances in ATR(5m) units (backtest PAXG 5m, see docstring)
-W75_SL_ATR5 = 5.0
-W75_TP_ATR5 = 1.5
-W75_BE_TRIG_ATR5 = 0.2   # favorable move that arms the profit lock
-W75_LOCK_ATR5 = 0.1      # locked profit distance from entry (> spread)
+# Winrate-75 distances in ATR(5m) units, per pair (see PAIR_CFG):
+# gold SL5/TP1.5/trig0.2/lock0.1; BTC candidate SL4/TP1.5/trig0.5/lock0.25
+W75_SL_ATR5 = CFG["sl_atr5"]
+W75_TP_ATR5 = CFG["tp_atr5"]
+W75_BE_TRIG_ATR5 = CFG["be_trig_atr5"]  # favorable move arming profit lock
+W75_LOCK_ATR5 = CFG["lock_atr5"]        # locked profit distance from entry
 RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 
@@ -589,6 +601,7 @@ def process(st, cs, price, now_ts, m5=()):
         "day_pnl_pct": round((st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"]*100,2),
         "halted": (st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"] <= -HALT_PCT,
         "spread": SPREAD, "atr_needed": 0, "mode": "aggressive-demo", "symbol": SYMBOL, "contract_size": CONTRACT, "pair_selection": pair_selection(),
+        "levels_atr5": {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5},
         "profit_goal": PROFIT_GOAL, "profit_cap_pct": PROFIT_CAP_PCT, "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
         "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(),
@@ -599,7 +612,7 @@ def process(st, cs, price, now_ts, m5=()):
       ("pause","Bot START (tidak di-stop)",not sn["paused"]),
       ("arah",f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator",True),
       ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} — tanpa gate minimum",True),
-      ("sltp","Winrate-75: SL 5×ATR5 + TP 1,5×ATR5 + kunci profit +0,1×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus ~20 win kecil)",True),
+      ("sltp",f"Winrate-75 {SYMBOL}: SL {W75_SL_ATR5:g}×ATR5 + TP {W75_TP_ATR5:g}×ATR5 + kunci profit +{W75_LOCK_ATR5:g}×ATR5 setelah gerak {W75_BE_TRIG_ATR5:g}×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus banyak win kecil)",True),
       ("rsi",f"RSI {(r[-1] if r else 50):.1f} ikut dianalisis — bukan penghalang entry",True),
       ("margin","Margin cukup untuk lot "+f"{lot_setting():.2f}",margin_ok(price)),
       ("posisi","Posisi terbuka" if st["position"] else "Flat — langsung open posisi run ini",True),

@@ -6,8 +6,10 @@ START (arah dianalisis dulu). Tujuan profit (Junes 18 Des 2026
 23:35 WIB): profit sebanyak-banyaknya — tidak ada target/cap/halt
 20-50% dan tidak ada kode sengaja loss setelah profit menyentuh
 persentase modal tertentu. Mode WINRATE-75 (18 Des 2026, perintah
-Junes): SL 5xATR5 + TP 1,5xATR5 + kunci profit +0,1xATR5 setelah gerak 0,2xATR5;
-time-exit 10 jam. Revisi v2 (trigger 0,3/lock 0,2/SL cap 10 poin)
+Junes): emas SL 5xATR5 + TP 1,5xATR5 + kunci profit +0,1xATR5 setelah gerak 0,2xATR5;
+BTC kandidat (ACC Junes 19 Des 2026): SL 4xATR5 + TP 1,5xATR5 + kunci
+profit +0,25xATR5 setelah gerak 0,5xATR5 (entry BTC baru saja; posisi
+terbuka tidak diubah). Time-exit 10 jam. Revisi v2 emas (trigger 0,3/lock 0,2/SL cap 10 poin)
 DICABUT 18 Des 21:02 WIB atas perintah Junes "Jangan langsung
 terapkan" — belum di-ACC, tidak dipakai.
 RISIKO EKOR: 1 SL penuh ~15 poin, lot 0,05 ~Rp1,4jt,
