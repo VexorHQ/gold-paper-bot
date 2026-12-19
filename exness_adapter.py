@@ -159,7 +159,7 @@ def lots_for(c, equity, dist, fx=16700.0):
     budget = equity * RISK_PCT
     try:
         lot = round(float(json.load(open(os.path.join(HERE, "lot.json")))["lot"]), 2)
-        if 0.01 <= lot <= 0.10:
+        if 0.01 <= lot <= 1.00:
             return lot, budget
     except Exception:
         pass
@@ -286,6 +286,44 @@ def build_history(raw_deals):
     return sorted(rows, key=lambda x: x["time"])
 
 
+def _stats_for(rows):
+    """Full closed-position stats for one symbol's rows (asc by time)."""
+    wins = [r for r in rows if r["net_profit"] > 0]
+    losses = [r for r in rows if r["net_profit"] < 0]
+    streak_type = None
+    streak = 0
+    for r in reversed(rows):
+        t = "WIN" if r["net_profit"] > 0 else "LOSS" if r["net_profit"] < 0 else "BE"
+        if streak_type is None:
+            streak_type = t
+        if t != streak_type:
+            break
+        streak += 1
+    return {
+        "count": len(rows),
+        "total_profit": round(sum(r["net_profit"] for r in rows), 2),
+        "wins": len(wins), "losses": len(losses),
+        "gross_win": round(sum(r["net_profit"] for r in wins), 2),
+        "gross_loss": round(sum(r["net_profit"] for r in losses), 2),
+        "best": max((r["net_profit"] for r in rows), default=None),
+        "worst": min((r["net_profit"] for r in rows), default=None),
+        "net_buy": round(sum(r["net_profit"] for r in rows if r["type"] == "BUY"), 2),
+        "net_sell": round(sum(r["net_profit"] for r in rows if r["type"] == "SELL"), 2),
+        "streak_count": streak, "streak_type": streak_type,
+    }
+
+
+def history_stats(all_rows):
+    """Combined headline + per-symbol stats. Gold and BTC must never
+    be mixed (Junes 20 Dec 2026): dashboard renders by_symbol."""
+    by_symbol = {}
+    for sym in sorted({r["symbol"] for r in all_rows}):
+        by_symbol[sym] = _stats_for([r for r in all_rows if r["symbol"] == sym])
+    stats = _stats_for(all_rows)
+    stats["by_symbol"] = by_symbol
+    return stats
+
+
 def write_status(c, result):
     """Publish-safe MT5 account truth for dashboard. Never credentials.
     Every number here is read from the Exness MT5 account itself —
@@ -375,7 +413,7 @@ def write_status(c, result):
         prev_tickets = sorted(d.get("ticket") for d in prev_status.get("positions_detail") or [])
         cur_tickets = sorted(p.ticket for p in positions)
         if (prev_deals
-                and prev_status.get("history_stats")
+                and (prev_status.get("history_stats") or {}).get("by_symbol")
                 and all("net_profit" in d for d in prev_deals)
                 and prev_status.get("positions") == len(positions)
                 and prev_status.get("balance") == acc.account.balance
@@ -389,13 +427,14 @@ def write_status(c, result):
             try:
                 raw_deals = hist[0] if isinstance(hist, tuple) else hist
                 all_rows = build_history(raw_deals)
-                fetched = all_rows[-100:]
-                hist_stats = {
-                    "count": len(all_rows),
-                    "total_profit": round(sum(r["net_profit"] for r in all_rows), 2),
-                    "wins": sum(1 for r in all_rows if r["net_profit"] > 0),
-                    "losses": sum(1 for r in all_rows if r["net_profit"] < 0),
-                }
+                # Last 100 PER SYMBOL: a combined cap lets BTC rows push
+                # gold history (and vice versa) out of the table.
+                fetched = []
+                for sym in sorted({r["symbol"] for r in all_rows}):
+                    fetched += [r for r in all_rows
+                                if r["symbol"] == sym][-100:]
+                fetched.sort(key=lambda r: r["time"])
+                hist_stats = history_stats(all_rows)
                 # An empty/failed fetch must never wipe a good cache.
                 if fetched:
                     deals = fetched
@@ -660,7 +699,7 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                     "paper_position": None, "real_positions": len(real)}
         # Volume from the paper position itself, not lot.json re-read:
         # changing lot between entry and sync must not desync MT5.
-        lots = round(min(0.10, max(0.01, float(paper.get("units", 1)) / float(paper.get("contract_size") or 100.0))), 2)
+        lots = round(min(1.00, max(0.01, float(paper.get("units", 1)) / float(paper.get("contract_size") or 100.0))), 2)
         budget = st["equity"] * RISK_PCT
         if not tick:
             events.append("skip open: no MT5 tick to validate SL/TP")

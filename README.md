@@ -14,7 +14,7 @@ DICABUT 18 Des 21:02 WIB atas perintah Junes "Jangan langsung
 terapkan" — belum di-ACC, tidak dipakai.
 RISIKO EKOR: 1 SL penuh ~15 poin, lot 0,05 ~Rp1,4jt,
 menghapus banyak kemenangan kecil; belum terbukti live 100 open;
-lot diatur dari dashboard (0,01-0,10). Posisi dimirror ke akun DEMO
+lot diatur dari dashboard (0,01-1,00). Posisi dimirror ke akun DEMO
 Exness MT5 (bukan uang nyata). Dashboard PWA realtime:
 https://vexorhq.github.io/gold-paper-bot/
 
@@ -37,3 +37,4 @@ pilihan mengontrol pair yang boleh entry baru via MQTT pair topic;
 posisi pair lain tetap dikelola SL/TP. Strategi voting + winrate-75
 sama, jarak SL/TP skala ATR5 tiap pair; kunci profit BTC difloor di
 atas spread. BELUM backtest BTC — strategi dituning di emas.
+Statistik + riwayat dashboard terpisah per pair (Emas XAUUSD / BTC BTCUSD, filter pair di Riwayat, 100 posisi closed terakhir per pair) — tidak dicampur.

@@ -144,7 +144,7 @@ def control_listener():
                             lot = round(float(parts[0]), 2)
                         except Exception:
                             continue
-                        if 0.01 <= lot <= 0.10:
+                        if 0.01 <= lot <= 1.00:
                             lpath = os.path.join(HERE, "lot.json")
                             cur = {}
                             try: cur = json.load(open(lpath))

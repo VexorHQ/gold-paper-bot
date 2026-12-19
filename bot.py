@@ -220,7 +220,7 @@ def indicator_vote(cs, m5):
 def lot_setting():
     try:
         lot = round(float(json.load(open(os.path.join(HERE, "lot.json")))["lot"]), 2)
-        return lot if 0.01 <= lot <= 0.10 else 0.01
+        return lot if 0.01 <= lot <= 1.00 else 0.01
     except Exception:
         return 0.01
 

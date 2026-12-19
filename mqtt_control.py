@@ -215,7 +215,7 @@ if __name__ == "__main__":
                 parts = (v or "").split(":")
                 lot = round(float(parts[0]), 2)
                 ts = int(parts[1]) if len(parts) > 1 else 0
-                if 0.01 <= lot <= 0.10:
+                if 0.01 <= lot <= 1.00:
                     lp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lot.json")
                     cur = {}
                     try: cur = json.load(open(lp))
