@@ -252,21 +252,30 @@ def in_session_ts(ts):
     h = datetime.fromtimestamp(ts, timezone.utc).hour
     return 7 <= h < 20
 
-def margin_ok(price):
-    """Skip entry if estimated MT5 margin exceeds free margin, so paper
-    never opens a position the demo cannot mirror (lot 0.05 needs
-    ~Rp3.4jt margin). Missing/stale data = allow (old behaviour)."""
+def margin_status(price):
+    """(ok, need_idr, free_idr) for a new entry at the web lot.
+    Display labels must use this too: the old checklist printed
+    "Margin cukup" unconditionally, so main_reason claimed margin was
+    fine on the exact cycles entry was held for insufficient margin
+    (20 Dec 2026: BTC lot 0.25 need ~Rp2.14jt > free Rp1.76jt)."""
     try:
         ex = json.load(open(EXNESS))
         if time.time() - datetime.fromisoformat(ex["last_sync"].replace("Z","+00:00")).timestamp() > 300:
-            return False  # stale margin data: do not entry blind
+            return False, None, None  # stale margin data: do not entry blind
         lev = float(ex.get("leverage") or 100)
         need = lot_setting() * CONTRACT * price * FX / lev
         if ex.get("free_margin") is None:
-            return False
-        return need <= float(ex["free_margin"])
+            return False, need, None
+        free = float(ex["free_margin"])
+        return need <= free, need, free
     except Exception:
-        return False
+        return False, None, None
+
+def margin_ok(price):
+    """Skip entry if estimated MT5 margin exceeds free margin, so paper
+    never opens a position the demo cannot mirror (lot 0.05 needs
+    ~Rp3.4jt margin)."""
+    return margin_status(price)[0]
 
 
 def _r(x, nd=3):
@@ -585,6 +594,19 @@ def process(st, cs, price, now_ts, m5=()):
         p = st["position"]; d = 1 if p["side"] == "long" else -1
         floating = ((price - p["entry"]) * d - SPREAD/2) * p["units"] * float(p.get("fx_usdidr") or FX)
     now = datetime.fromtimestamp(now_ts, timezone.utc)
+    # Data freshness for display: on weekends the last gold candle can be
+    # ~40h old while snapshot time is brand new, so price/RSI/vote looked
+    # live when they were computed from stale candles (20 Dec 2026).
+    candle_ts = int(cs[-1][0]) if cs else 0
+    data_age = max(0, int(now_ts - (candle_ts + 60))) if candle_ts else None
+    market_fresh = bool(cs) and data_age is not None and data_age < 5 * 60 \
+        and now_ts - MARKET_TS < 45
+    # day_start_equity can be corrupted by re-anchoring (BTC reached
+    # -Rp39.9jt, printing day_pnl_pct -113% / halted=true). Never divide
+    # by a non-positive anchor; aggressive demo has no halt at all.
+    day_anchor = st.get("day_start_equity") or 0
+    day_pnl_pct = (round((st["equity"]+floating-day_anchor)/day_anchor*100, 2)
+                   if day_anchor > 0 else None)
     st["snapshot"] = {
         "time": now.isoformat(), "price": price,
         "trend": trend_at(m5, cs[-1][0], cs[-1][4]) if cs else "flat",
@@ -592,29 +614,49 @@ def process(st, cs, price, now_ts, m5=()):
         "atr": round(a[-1], 2) if a else 0.0,
         "ema20": round(e20[-1], 2) if e20 else price,
         "signal": signal,
-        "in_session": 7 <= now.hour < 20 and not (now.weekday() == 4 and now.hour >= 18),
+        "in_session": market_fresh and 7 <= now.hour < 20 and not (now.weekday() == 4 and now.hour >= 18),
+        "market_fresh": market_fresh, "data_age_sec": data_age,
+        "candle_ts": candle_ts, "market_ts": int(MARKET_TS or 0),
         "floating": round(floating, 2),
         "candles": [[c[0], c[1], c[2], c[3], c[4]] for c in cs[-120:]],
         "paused": not bot_enabled(),
         "enabled": bot_enabled(),
         "entries_today": st["entries_today"],
-        "day_pnl_pct": round((st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"]*100,2),
-        "halted": (st["equity"]+floating-st["day_start_equity"])/st["day_start_equity"] <= -HALT_PCT,
-        "spread": SPREAD, "atr_needed": 0, "mode": "aggressive-demo", "symbol": SYMBOL, "contract_size": CONTRACT, "pair_selection": pair_selection(),
+        "day_pnl_pct": day_pnl_pct,
+        "halted": False,
+        "spread": SPREAD if market_fresh else None,
+        "atr_needed": 0, "mode": "aggressive-demo", "symbol": SYMBOL, "contract_size": CONTRACT, "pair_selection": pair_selection(),
         "levels_atr5": {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5},
         "profit_goal": PROFIT_GOAL, "profit_cap_pct": PROFIT_CAP_PCT, "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
         "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(),
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
+    _sel = pair_selection(); _pair_ok = pair_enabled()
+    _m_ok, _m_need, _m_free = margin_status(price)
+    _age_txt = ("—" if data_age is None else
+                f"{data_age//3600} jam {(data_age%3600)//60} mnt" if data_age >= 3600
+                else f"{data_age//60} mnt {data_age%60} dtk")
     reasons=[
-      ("mode",f"Pair {SYMBOL} dipilih ({pair_selection()}) — selalu open posisi, anti-chase dicabut",pair_enabled()),
+      ("mode",(f"Pair {SYMBOL} aktif (pilihan: {_sel}) — selalu open posisi, anti-chase dicabut"
+               if _pair_ok else
+               f"Pair {SYMBOL} TIDAK dipilih (pilihan aktif: {_sel}) — entry baru {SYMBOL} ditahan, posisi lama tetap SL/TP"),_pair_ok),
       ("pause","Bot START (tidak di-stop)",not sn["paused"]),
+      ("data",(f"Data {SYMBOL} segar (candle terakhir {_age_txt} lalu)"
+               if market_fresh else
+               f"Data {SYMBOL} BASI — candle terakhir {_age_txt} lalu (pasar tutup/feed berhenti); harga & indikator bukan live, entry ditahan"),market_fresh),
       ("arah",f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator",True),
       ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} — tanpa gate minimum",True),
       ("sltp",f"Winrate-75 {SYMBOL}: SL {W75_SL_ATR5:g}×ATR5 + TP {W75_TP_ATR5:g}×ATR5 + kunci profit +{W75_LOCK_ATR5:g}×ATR5 setelah gerak {W75_BE_TRIG_ATR5:g}×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus banyak win kecil)",True),
       ("rsi",f"RSI {(r[-1] if r else 50):.1f} ikut dianalisis — bukan penghalang entry",True),
-      ("margin","Margin cukup untuk lot "+f"{lot_setting():.2f}",margin_ok(price)),
+      ("margin",(f"Margin cukup untuk lot {lot_setting():.2f}"
+                  + (f" (butuh ±Rp{_m_need:,.0f}, free margin Rp{_m_free:,.0f})"
+                     if _m_need is not None and _m_free is not None else "")
+                  if _m_ok else
+                  f"Margin TIDAK cukup untuk lot {lot_setting():.2f}"
+                  + (f" — butuh ±Rp{_m_need:,.0f} > free margin Rp{_m_free:,.0f}; entry ditahan sampai margin bebas"
+                     if _m_need is not None and _m_free is not None
+                     else " — data margin basi/tidak tersedia; entry ditahan")),_m_ok),
       ("posisi","Posisi terbuka" if st["position"] else "Flat — langsung open posisi run ini",True),
       ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
       ("tujuan","Tujuan: profit sebanyak-banyaknya — tanpa cap/halt 20–50%",True),
@@ -655,11 +697,16 @@ def main():
             st["equity"] = st["start_equity"] = st["day_start_equity"] = bal
         elif not st["position"] and not [p for p in ex.get("positions_detail", []) if p.get("symbol") == SYMBOL]:
             # Paper PnL drifts from MT5 fills/spread; anchor to real
-            # demo balance whenever both sides are flat.
+            # demo balance whenever both sides are flat. Guard the day
+            # anchor: repeated deltas drove BTC day_start_equity to
+            # -Rp39.9jt (day_pnl_pct -113%, halted=true on display).
             delta = bal - st["equity"]
             if abs(delta) > 0.01:
                 st["equity"] = bal
-                st["day_start_equity"] += delta
+                anchor = (st.get("day_start_equity") or 0) + delta
+                st["day_start_equity"] = anchor if 0 < anchor <= bal * 5 else bal
+        if not (st.get("day_start_equity") or 0) > 0:
+            st["day_start_equity"] = st.get("equity") or bal
     except Exception:
         pass
     # Primary data: latest Exness XAUUSDm candles; fallback biquote

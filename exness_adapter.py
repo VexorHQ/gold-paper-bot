@@ -465,6 +465,13 @@ def write_status(c, result):
             "positions": len(positions),
             "positions_detail": pos_detail,
             "deals": deals,
+            # Deals list is capped at last 100/symbol while stats cover
+            # all history; dashboard labels the truncation from this.
+            "deals_shown": {sym: sum(1 for d in deals if d.get("symbol") == sym)
+                            for sym in ("XAUUSDm", "BTCUSDm")},
+            "deals_total": {sym: ((hist_stats or prev_status.get("history_stats") or {})
+                                  .get("by_symbol", {}).get(sym, {}).get("count"))
+                            for sym in ("XAUUSDm", "BTCUSDm")},
             "history_total_profit": (hist_stats or prev_status.get("history_stats") or {}).get(
                 "total_profit",
                 round(sum(d.get("net_profit", d.get("profit", 0)) for d in deals), 2)),
@@ -588,9 +595,15 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
         stale += matching[1:]; matching = matching[:1]
     events = []
     stale_failed = False
+    stale_closed = 0
     for p in stale:
         try:
-            res = c.close_position(symbol, p.ticket, pos_type=p.type or "BUY")
+            # lots MUST be the full position volume: mt5direct defaults
+            # lots=None to 0.01, which nibbled a 0.25-lot BTC position
+            # closed 0.01/cycle (75 partial closes, 20 Dec 2026) and
+            # blocked new entries via anti-duplicate the whole time.
+            res = c.close_position(symbol, p.ticket, lots=p.volume,
+                                   pos_type=p.type or "BUY")
             # Close is async: retcode ok but the position can still be
             # on the book for ~60-90s (seen 18 Dec 2026: new position
             # opened while the time-exit position was still closing,
@@ -610,6 +623,7 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                 stale_failed = True
                 events.append(f"stale close FAILED {p.ticket}: {res}")
             else:
+                stale_closed += 1
                 events.append(f"closed stale demo ticket {p.ticket} ({p.comment}): {res}")
         except Exception as e:
             stale_failed = True
@@ -733,8 +747,16 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
         else:
             events.append("demo position already open, in sync")
     elif not paper:
-        events.append("flat both sides" if not stale else
-                      "paper flat, stale demo position(s) closed")
+        # Truthful event: the old line claimed "closed" even when every
+        # close had just failed MARKET_CLOSED (weekend gold orphan).
+        if not stale:
+            events.append("flat both sides")
+        elif stale_failed:
+            events.append("paper flat, stale demo position(s) STILL OPEN "
+                          "— close failed, retry next cycle")
+        else:
+            events.append(f"paper flat, {stale_closed} stale demo "
+                          "position(s) closed")
     return {"mode": "sync-live-demo", "events": events,
             "paper_position": paper["side"] if paper else None,
             "real_positions": len(real)}
