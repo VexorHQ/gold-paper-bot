@@ -165,6 +165,37 @@ class NextEntryProcess(unittest.TestCase):
                          "tp_sl_hit")
         self.assertTrue(any("hit TP/SL" in e for e in events))
 
+    def test_all_queued_replacements_open_same_cycle(self):
+        # 22 Dec "kenapa open posisinya cuma satu": three TP/SL hits
+        # queued three replacements; opening one per cycle shrank
+        # the parallel count. All three open in ONE process call.
+        st, events = self._run(
+            3600, bypass_10m_done=True,
+            state_extra={"pending_next_entries": 3})
+        self.assertEqual(len(st["positions"]), 4)  # old + 3 new
+        self.assertEqual(bot.pending_next_entries(st), 0)
+        ids = [p["entry_id"] for p in st["positions"][1:]]
+        self.assertEqual(len(set(ids)), 3)
+        self.assertTrue(all(p["entry_trigger"] == "tp_sl_hit"
+                            for p in st["positions"][1:]))
+
+    def test_mt5_closed_base_queues_replacement(self):
+        # Adapter market-closes profit legs (crossed TP/lock); the
+        # OUT deal has no '[tp' comment -> 'MT5-closed'. That used
+        # to queue no replacement, leaking one parallel slot per
+        # profit close until only one position remained.
+        st = {"pending_next_entries": 0}
+        self.assertTrue(adapter.queue_replacement_for_base_close(
+            st, "MT5-closed"))
+        self.assertEqual(st["pending_next_entries"], 1)
+        self.assertTrue(adapter.queue_replacement_for_base_close(
+            st, "TP"))
+        self.assertEqual(st["pending_next_entries"], 2)
+        # layer closes never queue a base replacement
+        self.assertFalse(adapter.queue_replacement_for_base_close(
+            st, "layer 1 SL"))
+        self.assertEqual(st["pending_next_entries"], 2)
+
 class AliasDedupe(unittest.TestCase):
     def test_alias_after_fill_alignment_not_reinserted(self):
         # 22 Dec 2026: adapter shifted the list copy to the MT5 fill,

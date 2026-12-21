@@ -1116,7 +1116,23 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     st["_indicators"] = ind_detail
     fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60 and now_ts - MARKET_TS < 45
     rsi_ok = True  # RSI is analyzed in the vote, not an entry blocker
-    if (next_entry_due(st, now_ts) and ind_dir in ("long", "short") and bot_enabled() and pair_enabled() and fresh and margin_ok(price) and a_live[-1] > 0 and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
+    # Open EVERY due entry in this same cycle (22 Dec 2026 "kenapa
+    # open posisinya cuma satu"): several TP/SL hits can queue
+    # several replacements and several positions can earn their
+    # 10m bypass together — opening only one per cycle shrank the
+    # parallel count. Margin cap is cumulative: free margin must
+    # cover every entry opened here, not just the first.
+    _m_ok, _m_need, _m_free = margin_status(price)
+    _margin_cap = (int(_m_free // _m_need)
+                   if _m_ok and _m_need and _m_free is not None
+                   else 999)
+    _opened_now = 0
+    while (next_entry_due(st, now_ts) and _opened_now < _margin_cap
+           and ind_dir in ("long", "short") and bot_enabled()
+           and pair_enabled() and fresh and margin_ok(price)
+           and a_live[-1] > 0 and SOURCE.startswith("Exness")
+           and now_ts - MARKET_TS < 45):
+        _opened_now += 1
         d = 1 if ind_dir == "long" else -1
         # Executable entry: long pays ask, short receives bid.
         entry = (ask if d > 0 else bid) or (price + d * SPREAD / 2)

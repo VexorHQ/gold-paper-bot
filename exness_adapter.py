@@ -180,6 +180,26 @@ def invisible_live_tickets(hist_raw, tags):
     return out
 
 
+def queue_replacement_for_base_close(st, reason):
+    """Queue one replacement for a base position closed on MT5.
+
+    TP/SL comments are only part of the exits: the adapter itself
+    market-closes profit legs (crossed TP/lock, modify rejected),
+    and those OUT deals carry no '[tp' comment, so they reconciled
+    as 'MT5-closed' and queued NO replacement. Each such close
+    shrank the parallel count by one until a single position was
+    left (22 Dec 02:41 WIB). Every base close gets a replacement;
+    layer closes never call this."""
+    if reason not in ("TP", "SL", "MT5-closed"):
+        return False
+    try:
+        st["pending_next_entries"] = max(
+            0, int(st.get("pending_next_entries") or 0)) + 1
+    except Exception:
+        st["pending_next_entries"] = 1
+    return True
+
+
 def crossed_tp(leg, tick):
     """Exit-side quote at/past TP. Checked EVERY sync cycle, even
     when book SL/TP already equals paper: gating the check on an
@@ -1139,14 +1159,10 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                               time.gmtime(closed_ts))})
             st["trades"] = (st.get("trades") or []) + [trade]
             st["equity"] = round(st.get("equity", 0) + pnl, 2)
-            if reason in ("TP", "SL"):
-                # MT5 hit TP/SL first: queue one replacement entry,
-                # same as a paper-side hit in bot.close_position.
-                try:
-                    st["pending_next_entries"] = max(
-                        0, int(st.get("pending_next_entries") or 0)) + 1
-                except Exception:
-                    st["pending_next_entries"] = 1
+            # MT5 closed this base first (TP/SL hit, or adapter
+            # market-closed the profit): queue one replacement,
+            # same as a paper-side hit in bot.close_position.
+            queue_replacement_for_base_close(st, reason)
             papers = [pp for pp in papers if pp is not pos]
             closed_any = True
             events.append(
