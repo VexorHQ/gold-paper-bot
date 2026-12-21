@@ -677,7 +677,7 @@ def close_position(st, events, exit_px, reason, when_ts, pos=None):
     st["position"] = poss[0] if poss else None
 
 def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
-            bid=None):
+            bid=None, ask=None):
     """Replay every completed 1m bar newer than st['last_bar'].
     Entries only on bars ending within 12 minutes of now (no stale
     backfill trades after downtime); position management replays all
@@ -756,7 +756,12 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                 cs[:i+1], [c for c in m5 if c[0] <= t])
             # Analyze direction first; indicator vote is authoritative.
             sig = _vd
+        # Accuracy/no-delay: queued TP/SL replacement or 10m bypass
+        # opens ONLY in live block (live bid/ask+vote), never
+        # backdated to a replayed bar close.
         if (sig != "none" and next_entry_due(st, bar_end)
+                and pending_next_entries(st) == 0
+                and not bypass_due_positions(st, bar_end)
                 and a[i] > 0 and bot_enabled() and pair_enabled() and margin_ok(cl) and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
@@ -785,13 +790,16 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     # --- final live-price check (between bars) ---
     for pos in list(all_positions(st)):
         d = 1 if pos["side"] == "long" else -1
-        if (price - pos["sl"]) * d <= 0:
+        # MT5 triggers long SL/TP on bid, short on ask; mid fired
+        # paper closes half a spread early/late vs MT5.
+        px = (bid if d > 0 else ask) or price
+        if (px - pos["sl"]) * d <= 0:
             close_position(st, events, pos["sl"], "SL", now_ts, pos)
-        elif (price - pos["tp"]) * d >= 0:
+        elif (px - pos["tp"]) * d >= 0:
             close_position(st, events, pos["tp"], "TP", now_ts, pos)
         elif now_ts - pos["opened"] >= pos.get("time_exit_sec", 60*60):
-            close_position(st, events, price, "time", now_ts, pos)
-        if pos in all_positions(st) and arm_profit_lock(pos, price, price,
+            close_position(st, events, px, "time", now_ts, pos)
+        if pos in all_positions(st) and arm_profit_lock(pos, px, px,
                                               armed_ts=now_ts):
             events.append(f"profit lock armed, sl->{pos['sl']:.2f}")
     # --- OPEN ON START (aggressive demo, Junes 17 Dec 2026) ---
@@ -829,7 +837,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     rsi_ok = True  # RSI is analyzed in the vote, not an entry blocker
     if (next_entry_due(st, now_ts) and ind_dir in ("long", "short") and bot_enabled() and pair_enabled() and fresh and margin_ok(price) and a_live[-1] > 0 and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
         d = 1 if ind_dir == "long" else -1
-        entry = price + d * SPREAD / 2
+        # Executable entry: long pays ask, short receives bid.
+        entry = (ask if d > 0 else bid) or (price + d * SPREAD / 2)
         a5 = atr5_of(live_m5, a_live[-1])
         dist = W75_SL_ATR5 * a5
         _trigger = consume_next_entry(st, now_ts)
@@ -977,7 +986,7 @@ def main():
     # Primary data: latest Exness candles; fallback biquote (gold only).
     # Completed bars drive replay/management; the forming bar + live
     # bid drive the indicator vote, like the MT5 chart.
-    cs = m5 = None; price = None; forming = forming_m5 = None; bid = None
+    cs = m5 = None; price = None; forming = forming_m5 = None; bid = ask = None
     try:
         mk = json.load(open(MARKET))
         if time.time() - mk["ts"] < 180 and mk["candles_1m"]:
@@ -988,7 +997,7 @@ def main():
             forming = all1[-1] if all1 and all1[-1][0] + 60 > now_s else None
             m5 = [c for c in all5 if c[0] + 300 <= now_s]
             forming_m5 = all5[-1] if all5 and all5[-1][0] + 300 > now_s else None
-            price = float(mk["price"]); bid = mk.get("bid")
+            price = float(mk["price"]); bid = mk.get("bid"); ask = mk.get("ask")
             SOURCE = f"Exness {SYMBOL}"; MARKET_TS = mk["ts"]
             if mk.get("spread"):
                 SPREAD = round(float(mk["spread"]), 3)
@@ -1006,7 +1015,7 @@ def main():
         m5 = candles_5m(); SOURCE = "biquote (fallback)"
     events, floating = process(st, cs, price, time.time(), m5,
                                forming=forming, forming_m5=forming_m5,
-                               bid=bid)
+                               bid=bid, ask=ask)
     tmp=STATE+".tmp"
     with open(tmp,"w") as f: json.dump(st,f)
     os.replace(tmp,STATE)

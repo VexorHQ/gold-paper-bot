@@ -931,6 +931,57 @@ def _main(c, mode, t0, timing):
                 r = {"mode": "sync-error", "events": [f"{pr['symbol']} sync error: {e}"]}
             syncs[pr["symbol"]] = r
             events += [f"[{pr['symbol']}] {e}" for e in r.get("events", [])]
+        # NO-DELAY replacement (Junes 22 Dec 2026): a TP/SL hit found
+        # by sync() only QUEUES pending_next_entries; the bot already
+        # ran this cycle, so the replacement used to wait a whole
+        # next cycle (~25-40s: reconnect+feed both pairs). Open it in
+        # THIS cycle instead: fresh feed (accurate live price/vote,
+        # not the stale pre-close snapshot) -> bot -> sync mirror.
+        # Cap rounds so instant hits cannot loop forever; stop when
+        # pending does not decrease (margin/fresh gate held entry).
+        for _round in range(3):
+            due = []
+            for pr in PAIRS:
+                try:
+                    _st = json.load(open(os.path.join(HERE, pr["state"])))
+                    if int(_st.get("pending_next_entries") or 0) > 0:
+                        due.append(pr)
+                except Exception:
+                    pass
+            if not due:
+                break
+            before = {}
+            for pr in due:
+                try:
+                    before[pr["symbol"]] = int(json.load(open(
+                        os.path.join(HERE, pr["state"]))).get(
+                        "pending_next_entries") or 0)
+                except Exception:
+                    before[pr["symbol"]] = 0
+                try:
+                    feeds[pr["symbol"]] = feed(c, pr["symbol"], pr["market"])
+                    bot = subprocess.run(
+                        [sys.executable, os.path.join(HERE, "bot.py")],
+                        capture_output=True, text=True, timeout=60,
+                        env={**os.environ, "BOT_SYMBOL": pr["symbol"]})
+                    bots[pr["symbol"]] = (bot.stdout or "").strip()[-300:]
+                    r = sync(c, pr["symbol"], pr["state"], pr["prefix"])
+                    syncs[pr["symbol"]] = r
+                    events += [f"[{pr['symbol']}] {e}"
+                               for e in r.get("events", [])]
+                except Exception as e:
+                    events.append(f"[{pr['symbol']}] fast replacement "
+                                  f"error: {e}")
+            after = 0
+            for pr in due:
+                try:
+                    after += int(json.load(open(os.path.join(
+                        HERE, pr["state"]))).get(
+                        "pending_next_entries") or 0)
+                except Exception:
+                    pass
+            if after >= sum(before.values()):
+                break
         timing["sync"] = round(time.time() - t0, 2)
         result = {"mode": "sync-live-demo", "events": events,
                   "feed": feeds, "bot": bots, "syncs": syncs}
