@@ -103,9 +103,26 @@ def candles_5m(n=288):
     return _bars("5m", n)[-n:]
 
 def ema(vals, period):
-    k = 2 / (period + 1); e = vals[0]; res = [e]
-    for v in vals[1:]:
-        e = v * k + e * (1 - k); res.append(e)
+    """MT5-style EMA: seeded with the SMA of the first `period` values,
+    then EMA_t = EMA_{t-1} + k*(v_t-EMA_{t-1}), k=2/(period+1).
+    Seeding from vals[0] (old code) biased EMA200 for hundreds of bars
+    when the feed only carried 300 M1 candles."""
+    if not vals:
+        return []
+    k = 2 / (period + 1)
+    res = []
+    e = None
+    for i, v in enumerate(vals):
+        if e is None:
+            if i + 1 < period:
+                # Warm-up placeholder only; never used for a live vote
+                # once the feed carries >=1000 bars.
+                res.append(sum(vals[:i + 1]) / (i + 1))
+                continue
+            e = sum(vals[:period]) / period
+        else:
+            e = v * k + e * (1 - k)
+        res.append(e)
     return res
 
 def rsi(closes, period=14):
@@ -120,15 +137,28 @@ def rsi(closes, period=14):
             gains = (gains * (period-1) + max(d, 0)) / period
             losses = (losses * (period-1) + max(-d, 0)) / period
         if i >= period:
-            out[i] = 100.0 if losses == 0 else 100 - 100 / (1 + gains / losses)
+            out[i] = (50.0 if gains == 0 and losses == 0 else
+                      100.0 if losses == 0 else
+                      100 - 100 / (1 + gains / losses))
     return out
 
 def atr(candles, period=14):
-    out = [0.0] * len(candles); a = None
+    """Wilder ATR: seeded with the SMA of the first `period` true
+    ranges, then ATR_t=(ATR_{t-1}*(period-1)+TR_t)/period (MT5 iATR).
+    Old code seeded ATR with the first single TR."""
+    out = [0.0] * len(candles); a = None; trs = []
     for i in range(1, len(candles)):
-        _, _, hi, lo, cl = candles[i]; pc = candles[i-1][4]
+        hi, lo, cl = candles[i][2], candles[i][3], candles[i][4]
+        pc = candles[i-1][4]
         tr = max(hi - lo, abs(hi - pc), abs(lo - pc))
-        a = tr if a is None else (a * (period-1) + tr) / period
+        if a is None:
+            trs.append(tr)
+            if len(trs) < period:
+                out[i] = sum(trs) / len(trs)
+                continue
+            a = sum(trs) / period
+        else:
+            a = (a * (period-1) + tr) / period
         out[i] = a
     return out
 
@@ -154,10 +184,18 @@ def indicator_vote(cs, m5):
     r = rsi(closes)[-1]
     votes["RSI"] = 1 if r >= 50 else -1
     macd_line = [a - b for a, b in zip(ema(closes, 12), ema(closes, 26))]
-    macd_sig = ema(macd_line, 9)[-1]
+    # Signal EMA9 seeded on the first 9 valid MACD values (from bar 26),
+    # not from bar 0 where MACD is warm-up noise.
+    macd_sig = ema(macd_line[25:], 9)[-1] if len(macd_line) > 25 else macd_line[-1]
     votes["MACD"] = 1 if macd_line[-1] > macd_sig else -1
     hh, ll = max(highs[-14:]), min(lows[-14:])
-    stoch = 100 * (cl - ll) / (hh - ll) if hh > ll else 50.0
+    # MT5 Stochastic %K(14) with slowing 3: SMA3 of raw %K. Old code
+    # used the raw unsmoothed %K, which whipsaws vs the MT5 chart.
+    raw_k = []
+    for j in range(max(13, len(cs) - 3), len(cs)):
+        h_j = max(highs[j - 13:j + 1]); l_j = min(lows[j - 13:j + 1])
+        raw_k.append(100 * (closes[j] - l_j) / (h_j - l_j) if h_j > l_j else 50.0)
+    stoch = sum(raw_k) / len(raw_k) if raw_k else 50.0
     votes["Stochastic"] = 1 if stoch >= 50 else -1
     mid, sd = sma(closes, 20), stdev(closes[-20:])
     pct_b = (cl - (mid - 2 * sd)) / (4 * sd) if sd else 0.5
@@ -175,28 +213,72 @@ def indicator_vote(cs, m5):
     votes["Ichimoku"] = 1 if tenkan > kijun else -1
     don_mid = (max(highs[-20:]) + min(lows[-20:])) / 2
     votes["Donchian"] = 1 if cl > don_mid else -1
-    vwap = sma(tp_, 60)
+    # True VWAP(60): typical price weighted by MT5 tick volume (candle
+    # element 6 from the adapter). Old code labelled a plain SMA of
+    # typical price as VWAP. Fallback to SMA only when volume absent
+    # (biquote fallback candles carry no volume).
+    vols = [float(c[5]) if len(c) > 5 and c[5] else 0.0 for c in cs]
+    vwin = list(zip(tp_[-60:], vols[-60:]))
+    vtot = sum(v for _, v in vwin)
+    vwap = (sum(p * v for p, v in vwin) / vtot) if vtot > 0 else sma(tp_, 60)
     votes["VWAP"] = 1 if cl > vwap else -1
-    # Parabolic SAR (simplified, last 60 bars)
-    sar, ep, af, up = lows[-60], highs[-60], 0.02, True
-    for h, l in zip(highs[-59:], lows[-59:]):
+    # Parabolic SAR (Wilder, step 0.02/max 0.2) over ALL bars with the
+    # standard two-bar penetration rule; old code restarted SAR 60 bars
+    # ago always long, so its direction near the restart was arbitrary.
+    up = closes[1] >= closes[0] if len(closes) > 1 else True
+    sar = lows[0] if up else highs[0]
+    ep = highs[0] if up else lows[0]
+    af = 0.02
+    for i in range(1, len(cs)):
         sar = sar + af * (ep - sar)
         if up:
-            if l < sar: up, sar, ep, af = False, ep, l, 0.02
-            elif h > ep: ep, af = h, min(af + 0.02, 0.2)
+            sar = min(sar, lows[i - 1], lows[i - 2] if i >= 2 else lows[i - 1])
+            if lows[i] < sar:
+                up, sar, ep, af = False, ep, lows[i], 0.02
+            elif highs[i] > ep:
+                ep, af = highs[i], min(af + 0.02, 0.2)
         else:
-            if h > sar: up, sar, ep, af = True, ep, h, 0.02
-            elif l < ep: ep, af = l, min(af + 0.02, 0.2)
+            sar = max(sar, highs[i - 1], highs[i - 2] if i >= 2 else highs[i - 1])
+            if highs[i] > sar:
+                up, sar, ep, af = True, ep, highs[i], 0.02
+            elif lows[i] < ep:
+                ep, af = lows[i], min(af + 0.02, 0.2)
     votes["ParabolicSAR"] = 1 if up else -1
-    # ADX strength (Wilder, simplified) — reported, votes with DI direction
-    pdm = ndm = tr_sum = 0.0
-    for i in range(max(1, len(cs) - 28), len(cs)):
+    # ADX(14) Wilder: smoothed +DM/-DM/TR (seed = sum of first 14),
+    # +DI/-DI, DX, then ADX = Wilder smoothing of DX. Old code summed
+    # DM over the last 28 bars and reported DX as "ADX".
+    period = 14
+    s_tr = s_pdm = s_ndm = None
+    dxs = []
+    pdi = ndi = adx = 0.0
+    for i in range(1, len(cs)):
         up_m, dn_m = highs[i] - highs[i-1], lows[i-1] - lows[i]
-        pdm += up_m if up_m > dn_m and up_m > 0 else 0
-        ndm += dn_m if dn_m > up_m and dn_m > 0 else 0
-        tr_sum += max(highs[i] - lows[i], abs(highs[i] - closes[i-1]), abs(lows[i] - closes[i-1]))
-    pdi = 100 * pdm / tr_sum if tr_sum else 0; ndi = 100 * ndm / tr_sum if tr_sum else 0
-    adx = 100 * abs(pdi - ndi) / (pdi + ndi) if (pdi + ndi) else 0
+        pdm_i = up_m if up_m > dn_m and up_m > 0 else 0.0
+        ndm_i = dn_m if dn_m > up_m and dn_m > 0 else 0.0
+        tr_i = max(highs[i] - lows[i], abs(highs[i] - closes[i-1]),
+                   abs(lows[i] - closes[i-1]))
+        if s_tr is None:
+            if i < period:
+                s_tr = (s_tr or 0.0) + tr_i
+                s_pdm = (s_pdm or 0.0) + pdm_i
+                s_ndm = (s_ndm or 0.0) + ndm_i
+                continue
+            s_tr = (s_tr or 0.0) + tr_i
+            s_pdm = (s_pdm or 0.0) + pdm_i
+            s_ndm = (s_ndm or 0.0) + ndm_i
+        else:
+            s_tr = s_tr - s_tr / period + tr_i
+            s_pdm = s_pdm - s_pdm / period + pdm_i
+            s_ndm = s_ndm - s_ndm / period + ndm_i
+        pdi = 100 * s_pdm / s_tr if s_tr else 0.0
+        ndi = 100 * s_ndm / s_tr if s_tr else 0.0
+        dxs.append(100 * abs(pdi - ndi) / (pdi + ndi) if (pdi + ndi) else 0.0)
+    if len(dxs) >= period:
+        adx = sum(dxs[:period]) / period
+        for dx in dxs[period:]:
+            adx = (adx * (period - 1) + dx) / period
+    elif dxs:
+        adx = sum(dxs) / len(dxs)
     votes["ADX_DI"] = 1 if pdi >= ndi else -1
     score = sum(votes.values())
     direction = "long" if score > 0 or (score == 0 and cl >= e20) else "short"
@@ -214,6 +296,8 @@ def indicator_vote(cs, m5):
               "donchian_mid": round(don_mid, 2),
               "tenkan": round(tenkan, 2), "kijun": round(kijun, 2),
               "pdi": round(pdi, 1), "ndi": round(ndi, 1),
+              "sar": round(sar, 3), "atr": round(atr(cs)[-1], 3),
+              "bars_used": len(cs), "bar_time": int(cs[-1][0]),
               "range14": round(hh - ll, 3), "vwap": round(vwap, 2)}
     return direction, score, detail
 
@@ -267,6 +351,28 @@ def margin_status(price):
         if ex.get("free_margin") is None:
             return False, need, None
         free = float(ex["free_margin"])
+        # BOTH-pair race (21 Dec 2026): gold and BTC bots run back to
+        # back against the SAME exness.json free-margin snapshot, so
+        # each could pass margin_ok alone while their combined margin
+        # exceeded the account; the second MT5 order then failed and
+        # left an orphan paper position. Reserve margin for the other
+        # pair's paper position when MT5 does not hold it yet (when
+        # MT5 does hold it, free_margin already reflects it).
+        other_sym = "BTCUSDm" if SYMBOL == "XAUUSDm" else "XAUUSDm"
+        other_cfg = PAIR_CFG[other_sym]
+        try:
+            other_pos = (json.load(open(os.path.join(
+                HERE, other_cfg["state"]))).get("position"))
+        except Exception:
+            other_pos = None
+        if other_pos:
+            mt5_syms = {p.get("symbol")
+                        for p in ex.get("positions_detail") or []}
+            if other_sym not in mt5_syms:
+                other_lot = (float(other_pos.get("units") or 0)
+                             / other_cfg["contract"])
+                free -= (other_lot * other_cfg["contract"]
+                         * float(other_pos.get("entry") or 0) * FX / lev)
         return need <= free, need, free
     except Exception:
         return False, None, None
@@ -449,11 +555,17 @@ def close_position(st, events, exit_px, reason, when_ts):
     events.append(f"closed {pos['side']} {reason} pnl {pnl:+.2f}")
     st["position"] = None
 
-def process(st, cs, price, now_ts, m5=()):
+def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
+            bid=None):
     """Replay every completed 1m bar newer than st['last_bar'].
     Entries only on bars ending within 12 minutes of now (no stale
     backfill trades after downtime); position management replays all
-    new bars via high/low, SL before TP when both are touched."""
+    new bars via high/low, SL before TP when both are touched.
+    `forming`/`forming_m5` are the still-open MT5 candles: the live
+    indicator vote and snapshot include them updated to the live bid,
+    exactly like the MT5 chart. Old code voted on completed bars
+    only, so the vote lagged the chart by up to a minute (21 Dec:
+    BTC vote -14 completed-only vs -8 with the forming bar)."""
     closes = [c[4] for c in cs]
     e20 = ema(closes, 20); r = rsi(closes); a = atr(cs)
     if st.get("cooldown_until", 0) > now_ts + SL_COOLDOWN_SEC:
@@ -475,7 +587,7 @@ def process(st, cs, price, now_ts, m5=()):
     else:
         todo = [len(cs) - 1] if cs else []
     for i in todo:
-        t, op, hi, lo, cl = cs[i]
+        t, op, hi, lo, cl = cs[i][:5]  # candle may carry tick_volume as [5]
         bar_end = t + 60
         pos = st["position"]
         # --- manage open position on this bar (not the entry bar) ---
@@ -517,14 +629,17 @@ def process(st, cs, price, now_ts, m5=()):
         if i == todo[-1]:
             signal = sig
         if sig != "none" and not st["position"] and i >= 60:
-            _vd, _vs, _vd_detail = indicator_vote(cs[:i+1], m5)
+            # M5 as of this bar only: full m5 includes the forming
+            # bucket from the future relative to a replayed entry.
+            _vd, _vs, _vd_detail = indicator_vote(
+                cs[:i+1], [c for c in m5 if c[0] <= t])
             # Analyze direction first; indicator vote is authoritative.
             sig = _vd
         if (sig != "none" and not st["position"]
                 and a[i] > 0 and bot_enabled() and pair_enabled() and margin_ok(cl) and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
-            a5 = atr5_of(m5, a[i])
+            a5 = atr5_of([c for c in m5 if c[0] <= t], a[i])
             dist = W75_SL_ATR5 * a5
             # oz; equity IDR. Junes 17 Dec 2026 "Abaikan risk": floor at
             # 1 oz = demo min lot 0.01, even if above the 0.5% budget,
@@ -562,14 +677,39 @@ def process(st, cs, price, now_ts, m5=()):
     # Whenever bot is START/enabled and flat with fresh data, open a
     # position immediately in the all-indicator vote direction.
     # Winrate-75 levels: SL 5xATR5, TP 1.5xATR5, profit lock.
-    ind_dir, ind_score, ind_detail = indicator_vote(cs, m5) if len(cs) >= 60 else ("none", 0, {})
+    # Live series = completed bars + forming MT5 candle updated to the
+    # live bid (MT5 candles are bid OHLC; `price` here is mid). This is
+    # what the MT5 chart indicators show right now.
+    live_bid = bid if bid else price
+    live_cs = list(cs)
+    if forming and (not live_cs or forming[0] > live_cs[-1][0]):
+        f = list(forming)
+        f[2] = max(f[2], live_bid); f[3] = min(f[3], live_bid); f[4] = live_bid
+        live_cs.append(tuple(f))
+    live_m5 = list(m5)
+    if forming_m5 and (not live_m5 or forming_m5[0] > live_m5[-1][0]):
+        f = list(forming_m5)
+        f[2] = max(f[2], live_bid); f[3] = min(f[3], live_bid); f[4] = live_bid
+        live_m5.append(tuple(f))
+    elif live_m5 and forming_m5 and forming_m5[0] == live_m5[-1][0]:
+        f = list(live_m5[-1])
+        f[2] = max(f[2], live_bid); f[3] = min(f[3], live_bid); f[4] = live_bid
+        live_m5[-1] = tuple(f)
+    a_live = atr(live_cs) if live_cs else a
+    r_live = rsi([c[4] for c in live_cs]) if live_cs else r
+    e20_live = ema([c[4] for c in live_cs], 20) if live_cs else e20
+    ind_dir, ind_score, ind_detail = (indicator_vote(live_cs, live_m5)
+                                      if len(live_cs) >= 60 else ("none", 0, {}))
+    ind_detail = {**ind_detail, "forming_bar": bool(
+        forming and live_cs and live_cs[-1][0] == forming[0]),
+        "basis": "MT5 bid OHLC + forming bar @ live bid"}
     st["_indicators"] = ind_detail
     fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60 and now_ts - MARKET_TS < 45
     rsi_ok = True  # RSI is analyzed in the vote, not an entry blocker
-    if (not st["position"] and ind_dir in ("long", "short") and bot_enabled() and pair_enabled() and fresh and margin_ok(price) and a[-1] > 0 and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
+    if (not st["position"] and ind_dir in ("long", "short") and bot_enabled() and pair_enabled() and fresh and margin_ok(price) and a_live[-1] > 0 and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
         d = 1 if ind_dir == "long" else -1
         entry = price + d * SPREAD / 2
-        a5 = atr5_of(m5, a[-1])
+        a5 = atr5_of(live_m5, a_live[-1])
         dist = W75_SL_ATR5 * a5
         units = lot_setting() * CONTRACT
         st["position"] = {"symbol": SYMBOL, "contract_size": CONTRACT,
@@ -581,8 +721,8 @@ def process(st, cs, price, now_ts, m5=()):
                           "vote_score": ind_score, "fx_usdidr": FX}
         st["position"]["entry_id"] = f"{int(now_ts)}-{ind_dir}"
         st["position"]["market"] = entry_market(
-            cs, entry, a[-1], ind_detail,
-            trend_at(m5, cs[-1][0], cs[-1][4]) if cs else "flat",
+            live_cs, entry, a_live[-1], ind_detail,
+            trend_at(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat",
             now_ts, "open_on_start", ind_dir, dist, st)
         record_entry(st["position"])
         st["entries_today"] += 1
@@ -608,17 +748,17 @@ def process(st, cs, price, now_ts, m5=()):
     day_pnl_pct = (round((st["equity"]+floating-day_anchor)/day_anchor*100, 2)
                    if day_anchor > 0 else None)
     st["snapshot"] = {
-        "time": now.isoformat(), "price": price,
-        "trend": trend_at(m5, cs[-1][0], cs[-1][4]) if cs else "flat",
-        "rsi": round(r[-1], 1) if r else 50.0,
-        "atr": round(a[-1], 2) if a else 0.0,
-        "ema20": round(e20[-1], 2) if e20 else price,
+        "time": now.isoformat(), "price": price, "bid": live_bid,
+        "trend": trend_at(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat",
+        "rsi": round(r_live[-1], 1) if r_live else 50.0,
+        "atr": round(a_live[-1], 3) if a_live else 0.0,
+        "ema20": round(e20_live[-1], 2) if e20_live else price,
         "signal": signal,
         "in_session": market_fresh and 7 <= now.hour < 20 and not (now.weekday() == 4 and now.hour >= 18),
         "market_fresh": market_fresh, "data_age_sec": data_age,
         "candle_ts": candle_ts, "market_ts": int(MARKET_TS or 0),
         "floating": round(floating, 2),
-        "candles": [[c[0], c[1], c[2], c[3], c[4]] for c in cs[-120:]],
+        "candles": [[c[0], c[1], c[2], c[3], c[4]] for c in live_cs[-120:]],
         "paused": not bot_enabled(),
         "enabled": bot_enabled(),
         "entries_today": st["entries_today"],
@@ -648,7 +788,7 @@ def process(st, cs, price, now_ts, m5=()):
       ("arah",f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator",True),
       ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} — tanpa gate minimum",True),
       ("sltp",f"Winrate-75 {SYMBOL}: SL {W75_SL_ATR5:g}×ATR5 + TP {W75_TP_ATR5:g}×ATR5 + kunci profit +{W75_LOCK_ATR5:g}×ATR5 setelah gerak {W75_BE_TRIG_ATR5:g}×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus banyak win kecil)",True),
-      ("rsi",f"RSI {(r[-1] if r else 50):.1f} ikut dianalisis — bukan penghalang entry",True),
+      ("rsi",f"RSI {(r_live[-1] if r_live else 50):.1f} (candle berjalan MT5) ikut dianalisis — bukan penghalang entry",True),
       ("margin",(f"Margin cukup untuk lot {lot_setting():.2f}"
                   + (f" (butuh ±Rp{_m_need:,.0f}, free margin Rp{_m_free:,.0f})"
                      if _m_need is not None and _m_free is not None else "")
@@ -695,9 +835,13 @@ def main():
             st["currency"] = "IDR"; st["rebased_at"] = now.isoformat()
         elif not st["position"] and abs(bal - st["start_equity"]) > 0.01 and not st["trades"]:
             st["equity"] = st["start_equity"] = st["day_start_equity"] = bal
-        elif not st["position"] and not [p for p in ex.get("positions_detail", []) if p.get("symbol") == SYMBOL]:
+        elif not st["position"] and not ex.get("positions_detail"):
             # Paper PnL drifts from MT5 fills/spread; anchor to real
-            # demo balance whenever both sides are flat. Guard the day
+            # demo balance only when ALL pairs are flat on MT5. Old
+            # check looked at this symbol only, so in BOTH mode a flat
+            # gold bot re-anchored equity/day-anchor to the full
+            # balance while a BTC position was still open (and vice
+            # versa), corrupting both paper equities. Guard the day
             # anchor: repeated deltas drove BTC day_start_equity to
             # -Rp39.9jt (day_pnl_pct -113%, halted=true on display).
             delta = bal - st["equity"]
@@ -709,14 +853,22 @@ def main():
             st["day_start_equity"] = st.get("equity") or bal
     except Exception:
         pass
-    # Primary data: latest Exness XAUUSDm candles; fallback biquote
-    cs = m5 = None; price = None
+    # Primary data: latest Exness candles; fallback biquote (gold only).
+    # Completed bars drive replay/management; the forming bar + live
+    # bid drive the indicator vote, like the MT5 chart.
+    cs = m5 = None; price = None; forming = forming_m5 = None; bid = None
     try:
         mk = json.load(open(MARKET))
         if time.time() - mk["ts"] < 180 and mk["candles_1m"]:
-            cs = [tuple(c) for c in mk["candles_1m"] if c[0] + 60 <= time.time()]
-            m5 = [tuple(c) for c in mk["candles_5m"]]
-            price = float(mk["price"]); SOURCE = f"Exness {SYMBOL}"; MARKET_TS = mk["ts"]
+            now_s = time.time()
+            all1 = [tuple(c) for c in mk["candles_1m"]]
+            all5 = [tuple(c) for c in mk["candles_5m"]]
+            cs = [c for c in all1 if c[0] + 60 <= now_s]
+            forming = all1[-1] if all1 and all1[-1][0] + 60 > now_s else None
+            m5 = [c for c in all5 if c[0] + 300 <= now_s]
+            forming_m5 = all5[-1] if all5 and all5[-1][0] + 300 > now_s else None
+            price = float(mk["price"]); bid = mk.get("bid")
+            SOURCE = f"Exness {SYMBOL}"; MARKET_TS = mk["ts"]
             if mk.get("spread"):
                 SPREAD = round(float(mk["spread"]), 3)
     except Exception:
@@ -731,7 +883,9 @@ def main():
             SPREAD = round(float(tick["spread"]), 2)
         cs = [c for c in candles_1m() if c[0] + 60 <= time.time()]
         m5 = candles_5m(); SOURCE = "biquote (fallback)"
-    events, floating = process(st, cs, price, time.time(), m5)
+    events, floating = process(st, cs, price, time.time(), m5,
+                               forming=forming, forming_m5=forming_m5,
+                               bid=bid)
     tmp=STATE+".tmp"
     with open(tmp,"w") as f: json.dump(st,f)
     os.replace(tmp,STATE)

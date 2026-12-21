@@ -12,6 +12,11 @@ from urllib.parse import urlparse, unquote
 TOPIC = "goldscalper/vexor/control/9f3ka7x2q8"
 DASH_TOPIC = "goldscalper/vexor/dashboard/9f3ka7x2q8"
 TICK_TOPIC = "goldscalper/vexor/tick/9f3ka7x2q8"
+# Per-symbol retained tick topics: one retained slot on the shared
+# topic could only ever hold ONE pair's last tick (gold), so a fresh
+# dashboard in BOTH mode had no BTC price and stale gold retained
+# ticks could overwrite newer ones (21 Dec 2026).
+TICK_TOPICS = {"XAUUSDm": TICK_TOPIC + "/xau", "BTCUSDm": TICK_TOPIC + "/btc"}
 LOT_TOPIC = "goldscalper/vexor/lot/9f3ka7x2q8"
 PAIR_TOPIC = "goldscalper/vexor/pair/9f3ka7x2q8"
 # EMQX first: it is the broker that reliably answers from the VM.

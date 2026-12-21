@@ -329,6 +329,14 @@ def write_status(c, result):
     Every number here is read from the Exness MT5 account itself —
     the dashboard must not recompute equity/floating from paper state."""
     try:
+        # Refresh the position book before publishing: push frames are
+        # missed while feed/bot/sync run, so a just-closed ticket was
+        # still published as open (21 Dec 2026 gold stale-close event
+        # next to the same ticket in positions_detail).
+        try:
+            c.init_trading()
+        except Exception:
+            pass
         acc = account_summary(c)
         positions = c.get_positions()
         # mt5direct mis-parses leverage (offset 93 -> 2000000000) and so
@@ -537,9 +545,13 @@ def feed(c, symbol=None, market_file=None):
     symbol = symbol or SYMBOL
     market_path = os.path.join(HERE, market_file) if market_file else MARKET
     c.get_symbols(); c.subscribe_by_name(symbol); time.sleep(0.3)
-    def conv(cs): return [[int(x.time), x.open, x.high, x.low, x.close] for x in cs]
-    m1 = conv(c.get_candles(symbol, "M1", 300))
-    m5 = conv(c.get_candles(symbol, "M5", 288))
+    # 1000 bars + tick volume: EMA200/ADX/SAR warm-up and true VWAP.
+    # Old 300 M1 bars biased EMA200 and discarded tick_volume, so the
+    # bot's "VWAP" was an unweighted SMA (21 Dec 2026 indicator fix).
+    def conv(cs): return [[int(x.time), x.open, x.high, x.low, x.close,
+                           int(getattr(x, "tick_volume", 0) or 0)] for x in cs]
+    m1 = conv(c.get_candles(symbol, "M1", 1000))
+    m5 = conv(c.get_candles(symbol, "M5", 1000))
     acc = account_summary(c)
     tick = capture_tick(c, wait=1.0, symbol=symbol)
     data = {"ts": int(time.time()), "source": f"Exness {symbol}", "symbol": symbol,
@@ -719,16 +731,50 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
             events.append("skip open: no MT5 tick to validate SL/TP")
             return {"mode": "sync-live-demo", "events": events,
                     "paper_position": paper["side"], "real_positions": len(real)}
+        # BOTH-pair margin guard: never send an order the account
+        # cannot margin because the other pair just consumed it.
+        # Estimate from the live book (server free_margin is misparsed
+        # by mt5direct, see write_status).
+        try:
+            acc = account_summary(c)
+            lev = acc.account.leverage
+            if not lev or lev > 10000:
+                import struct
+                lev = struct.unpack_from("<I", acc.account.raw.payload, 111)[0]
+            fx_m = float(paper.get("fx_usdidr") or st.get("fx_usdidr") or 16700)
+            used = sum(p.volume * p.contract_size * p.price_current
+                       * fx_m / lev for p in c.get_positions())
+            need_m = (lots * float(paper.get("contract_size") or 100.0)
+                      * ((tick["bid"] + tick["ask"]) / 2) * fx_m / lev)
+            if need_m > acc.equity - used:
+                events.append(
+                    f"skip open: margin tidak cukup untuk {symbol} "
+                    f"lot {lots} (butuh ±Rp{need_m:,.0f}, bebas "
+                    f"±Rp{acc.equity - used:,.0f} sesudah pair lain)")
+                return {"mode": "sync-live-demo", "events": events,
+                        "paper_position": paper["side"],
+                        "real_positions": len(real)}
+        except Exception:
+            pass  # estimate failed: let MT5 decide, as before
         fn = c.buy if paper["side"] == "long" else c.sell
         res = fn(symbol, lots, sl=round(paper["sl"], 2),
                  tp=round(paper["tp"], 2), comment=tag)
-        try:
-            c.init_trading()
-        except Exception:
-            pass
-        opened = [q for q in c.get_positions()
-                  if getattr(q, "symbol", "") == symbol
-                  and str(getattr(q, "comment", "")) == tag]
+        # Wait for the position book to acknowledge the new position:
+        # publishing right after the order showed positions=1 while
+        # BOTH pairs were open, and a stale book next cycle risks a
+        # duplicate open (21 Dec 2026).
+        opened = []
+        for _ in range(6):
+            try:
+                c.init_trading()
+            except Exception:
+                pass
+            opened = [q for q in c.get_positions()
+                      if getattr(q, "symbol", "") == symbol
+                      and str(getattr(q, "comment", "")) == tag]
+            if opened:
+                break
+            time.sleep(0.5)
         if opened or retcode_ok(res):
             events.append(f"opened demo {paper['side']} {lots} lot sl {paper['sl']:.2f} tp {paper['tp']:.2f} (risk cap ignored per Junes, budget Rp{budget:,.0f}): {res}")
         else:

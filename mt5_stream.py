@@ -164,6 +164,7 @@ def main():
     threading.Thread(target=control_listener, daemon=True).start()
     stats = {"ticks": 0, "published": 0, "started": int(time.time()),
              "last_tick_ms": 0, "last_bid": None, "last_ask": None}
+    last_payload = {s: None for s in SYMBOLS}  # per-symbol retained tick
     seq = [0]
     tick_lock = threading.Lock()
     # Per-symbol coalesce state: BTC ticks must never overwrite gold.
@@ -216,6 +217,7 @@ def main():
             "ts": t.timestamp, "seq": seq[0],
             "recv_ms": int(now * 1000), "symbol": t.symbol, "session": SESSION,
         }).encode()
+        last_payload[t.symbol] = payload
         if pub.publish(mq.TICK_TOPIC, payload):
             stats["published"] += 1
             ls[0], ls[1], ls[2] = now, t.bid, t.ask
@@ -239,16 +241,17 @@ def main():
             while True:
                 time.sleep(2)
                 write_status()
-                # Retained latest tick every 10s: a freshly opened
-                # dashboard shows the MT5 price instantly.
-                if time.time() - last_retain > 10 and stats["last_bid"]:
+                # Retained latest tick PER SYMBOL every 10s: a freshly
+                # opened dashboard shows both MT5 prices instantly.
+                # Old code retained only gold on the shared topic with
+                # the global seq/recv_ms, so that stale gold tick
+                # could overwrite a newer gold tick in BOTH mode.
+                if time.time() - last_retain > 10:
                     last_retain = time.time()
-                    pub.publish(mq.TICK_TOPIC, json.dumps({
-                        "bid": stats["last_bid"], "ask": stats["last_ask"],
-                        "spread": round(stats["last_ask"] - stats["last_bid"], 3),
-                        "seq": seq[0], "recv_ms": stats["last_tick_ms"],
-                        "symbol": "XAUUSDm", "session": SESSION, "retained": True}).encode(),
-                        retain=True)
+                    for sym in SYMBOLS:
+                        if last_payload[sym]:
+                            pub.publish(mq.TICK_TOPICS[sym],
+                                        last_payload[sym], retain=True)
                 if (time.time() * 1000 - stats["last_tick_ms"] > 20000
                         and stats["ticks"] > 0) or (
                         stats["ticks"] == ticks_at_connect
