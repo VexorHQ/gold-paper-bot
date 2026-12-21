@@ -781,7 +781,7 @@ function renderStats(){
   set('avgwin',allWins?signedRp(gw/allWins):'—','pos');
   set('avgloss',allLosses?signedRp(-gl/allLosses):'—','neg');
   let best=hs&&hs.best!=null?hs.best:-Infinity,worst=hs&&hs.worst!=null?hs.worst:Infinity;
-  for(const d of ds){const n=net(d);if(best===-Infinity&&n>best)best=n;if(worst===Infinity&&n<worst)worst=n;}
+  for(const d of ds){const n=net(d);if(n>best)best=n;if(n<worst)worst=n;}
   const bw=$('st-'+key+'-bestworst');
   if(bw)bw.innerHTML=(best===-Infinity?'—':'<span class="'+(best>=0?'pos':'neg')+'">'+signedRp(best)+'</span> / <span class="'+(worst>=0?'pos':'neg')+'">'+signedRp(worst)+'</span>');
   let streak=hs&&hs.streak_count!=null?hs.streak_count:0,first=hs&&hs.streak_type?hs.streak_type:null;
@@ -1010,7 +1010,6 @@ function renderBtcState(s){if(!s||typeof s!=='object')return;
  if(tNew)stateAtBySym.BTCUSDm=tNew;
  lastStateBtc=s;const sn=s.snapshot||{};const ind=sn.indicators||{};
  if(num(ind.score)!=null)$('btc-vote').textContent=(ind.score>0?'+':'')+ind.score+'/'+(ind.total??'—');
- syncControlFromSnapshot(sn);
  if(sn.trend)$('btc-trend').textContent=sn.trend.toUpperCase();
  if(sn.price&&(!tickState.BTCUSDm.at||Date.now()-tickState.BTCUSDm.at>5000)){$('btc-price').textContent=fmt(sn.price,2);$('btc-bid').textContent=fmt(sn.price,2);$('btc-sub').textContent='Harga BTCUSDm MT5 terakhir · '+(sn.source||'')+(snapStale(sn)?' · DATA BASI '+ageText(snapAgeSec(sn)):' · tick menyambung ulang');}
  renderSignal(s,'BTCUSDm');}
@@ -1054,7 +1053,7 @@ document.querySelectorAll('.pair-btn').forEach(b=>b.addEventListener('click',asy
  const val=pairSel+':'+Math.floor(Date.now()/1000);
  const rs=await Promise.allSettled(MQTT_BROKERS.map(u=>mqttPublishTopic(u,PAIR_TOPIC,val)));
  document.querySelectorAll('.pair-btn').forEach(x=>x.disabled=false);
- if(rs.some(r=>r.status==='fulfilled')){
+ if(rs[1]&&rs[1].status==='fulfilled'){
   try{localStorage.setItem('gs_pair',pairSel)}catch(e){}
   $('pair-status').textContent+=' · terkirim, menunggu konfirmasi bot';
   const tok=pendingPair;setTimeout(()=>{if(pendingPair===tok){pendingPair=null;$('pair-status').textContent+=' · konfirmasi belum tiba';}},90000);
@@ -1081,7 +1080,7 @@ function syncControlFromSnapshot(sn){
  if(num(sn.lot_setting)!=null){
   const lot=Number(sn.lot_setting);
   if(pendingLot&&Math.abs(lot-pendingLot.lot)<0.001)pendingLot=null;
-  if(!pendingLot&&document.activeElement!==$('lot-input')){$('lot-input').value=lot.toFixed(2);$('lot-status').innerHTML='<span class="ok">● Lot aktif '+lot.toFixed(2).replace('.',',')+'</span> · dipakai entry berikutnya';}document.querySelectorAll('.lot-preset').forEach(x=>x.classList.toggle('on',Math.abs(Number(x.dataset.lot)-lot)<0.001));
+  if(!pendingLot&&!window._lotDirty&&document.activeElement!==$('lot-input')){$('lot-input').value=lot.toFixed(2);$('lot-status').innerHTML='<span class="ok">● Lot aktif '+lot.toFixed(2).replace('.',',')+'</span> · dipakai entry berikutnya';}document.querySelectorAll('.lot-preset').forEach(x=>x.classList.toggle('on',Math.abs(Number(x.dataset.lot)-lot)<0.001));
  }
 }
 function renderState(s){try{if(!s||typeof s!=='object')return;const sn=s.snapshot&&typeof s.snapshot==='object'?s.snapshot:{};
@@ -1218,7 +1217,7 @@ async function setBot(enabled){
  const value=(enabled?'start':'stop')+':'+Math.floor(Date.now()/1000);
  pendingControl={enabled:enabled,at:Date.now()};const tokC=pendingControl;renderControl('Mengirim perintah '+(enabled?'START':'STOP')+'…');
  const res=await Promise.allSettled(MQTT_BROKERS.map(u=>mqttPublish(u,value)));
- const ok=res.filter(r=>r.status==='fulfilled').length;
+ const ok=(res[1]&&res[1].status==='fulfilled')?res.filter(r=>r.status==='fulfilled').length:0;
  if(ok){renderControl('Perintah '+(enabled?'START':'STOP')+' terkirim ('+ok+'/3 broker), menunggu konfirmasi bot maks ±1 menit. Tanpa token.');
   setTimeout(()=>{if(pendingControl===tokC){pendingControl=null;renderControl('Konfirmasi bot belum tiba — status di atas dari snapshot terakhir.');}},90000);}
  else{pendingControl=null;renderControl('Gagal kirim langsung. Kirim "'+(enabled?'START BOT':'STOP BOT')+'" ke chat asisten.');}
@@ -1235,15 +1234,15 @@ async function setLot(lot){
  $('lot-status').textContent='Mengirim lot '+lot.toFixed(2)+'…';
  const value=lot.toFixed(2)+':'+Math.floor(Date.now()/1000);
  const res=await Promise.allSettled(MQTT_BROKERS.map(u=>mqttPublishTopic(u,LOT_TOPIC,value)));
- const ok=res.filter(r=>r.status==='fulfilled').length;
+ const ok=(res[1]&&res[1].status==='fulfilled')?res.filter(r=>r.status==='fulfilled').length:0;
  lotSending=false;document.querySelectorAll('.lot-preset,#btn-lot').forEach(x=>x.disabled=false);
  if(ok){pendingLot={lot:lot,at:Date.now()};const tokL=pendingLot;$('lot-status').innerHTML='<span class="ok">● Lot '+lot.toFixed(2)+' terkirim</span> ('+ok+'/3 broker), menunggu konfirmasi bot…';
   setTimeout(()=>{if(pendingLot===tokL){pendingLot=null;$('lot-status').innerHTML='<span class="bad">Konfirmasi lot belum tiba — cek lot aktif di snapshot.</span>';}},90000);}
  else $('lot-status').innerHTML='<span class="bad">Gagal kirim lot, coba lagi.</span>';
 }
-document.querySelectorAll('.lot-preset').forEach(b=>b.onclick=()=>{$('lot-input').value=Number(b.dataset.lot).toFixed(2);document.querySelectorAll('.lot-preset').forEach(x=>x.classList.toggle('on',x===b));$('lot-status').textContent='Preset '+String(b.dataset.lot).replace('.',',')+' dipilih — tekan SET LOT untuk mengirim.';});
+document.querySelectorAll('.lot-preset').forEach(b=>b.onclick=()=>{window._lotDirty=true;$('lot-input').value=Number(b.dataset.lot).toFixed(2);document.querySelectorAll('.lot-preset').forEach(x=>x.classList.toggle('on',x===b));$('lot-status').textContent='Preset '+String(b.dataset.lot).replace('.',',')+' dipilih — tekan SET LOT untuk mengirim.';});
 $('btn-lot').onclick=()=>setLot($('lot-input').value);
-$('lot-input').addEventListener('keydown',e=>{if(e.key==='Enter')setLot($('lot-input').value)});
+$('lot-input').addEventListener('input',()=>{window._lotDirty=true});$('lot-input').addEventListener('keydown',e=>{if(e.key==='Enter')setLot($('lot-input').value)});
 document.querySelectorAll('#hist-pair-filters button').forEach(b=>{b.setAttribute('aria-pressed',b.classList.contains('on'));b.onclick=()=>{histPairFilter=b.dataset.p;histPage=0;document.querySelectorAll('#hist-pair-filters button').forEach(x=>{x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',x===b)});renderHistory();};});
 document.querySelectorAll('#hist-filters button').forEach(b=>{b.setAttribute('aria-pressed',b.classList.contains('on'));b.onclick=()=>{histFilter=b.dataset.f;histPage=0;document.querySelectorAll('#hist-filters button').forEach(x=>{x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',x===b)});renderHistory();};});
 $('hist-prev').onclick=()=>{histPage--;renderHistory()};
@@ -1268,7 +1267,7 @@ function mqttSubscribe(){
  ws.onopen=()=>{if(dead())return;const cid='gsd-'+Math.random().toString(36).slice(2,12);
   ws.send(mqttPacket(0x10,[...mqttStr('MQTT'),4,2,0,60,...mqttStr(cid)]));};
  ws.onmessage=ev=>{
-  if(dead())return;lastMsgAt=Date.now();lastMqttAt=lastMsgAt;
+  if(dead())return;
   const d=new Uint8Array(ev.data);
   const nb=new Uint8Array(buf.length+d.length);nb.set(buf);nb.set(d,buf.length);buf=nb;
   if(buf.length>8388608){fail();return;} // overflow: reconnect, never desync-clear
@@ -1289,7 +1288,7 @@ function mqttSubscribe(){
    }else if(type===9){ // SUBACK
     if(body.slice(2).some(c=>c===0x80)){fail();return;}
     mqttBackoff=4000;
-   }else if(type===3){
+   }else if(type===3){lastMsgAt=Date.now();lastMqttAt=lastMsgAt;
     if(body.length<2)continue;
     const tlen=(body[0]<<8)|body[1];if(body.length<2+tlen)continue;
     try{const topic=new TextDecoder().decode(body.slice(2,2+tlen));
@@ -1309,7 +1308,7 @@ function mqttSubscribe(){
 }
 function scheduleMqttReconnect(gen){
  if(gen!==mqttGen||mqttReconnectTimer)return;
- mqttBrokerIdx++; // rotate broker on failure
+ mqttBrokerIdx=1; // publisher/bot only on EMQX; rotating = freeze
  const wait=mqttBackoff+Math.random()*1000;
  mqttBackoff=Math.min(60000,mqttBackoff*2);
  mqttReconnectTimer=setTimeout(()=>{mqttReconnectTimer=null;mqttSubscribe();},wait);

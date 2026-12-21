@@ -450,6 +450,11 @@ def w75_levels(entry, d, atr5):
     # stays beyond lock. Gold unchanged (0.1ATR5 > 0.75xspread).
     lock = max(W75_LOCK_ATR5 * atr5, 0.75 * SPREAD)
     trig = max(W75_BE_TRIG_ATR5 * atr5, lock + 0.5 * SPREAD)
+    # Small ATR5: spread floors could push trigger beyond TP, lock
+    # then never arms. Cap both inside TP distance.
+    tp_dist = W75_TP_ATR5 * atr5
+    trig = min(trig, 0.6 * tp_dist)
+    lock = min(lock, 0.4 * tp_dist)
     return {
         "sl": entry - d * W75_SL_ATR5 * atr5,
         "tp": entry + d * W75_TP_ATR5 * atr5,
@@ -923,7 +928,9 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         bar_end = t + 60
         # --- manage every open entry on this bar (not entry bar) ---
         for pos in list(all_positions(st)):
-            if bar_end > pos["opened"]:
+            # Only bars starting at/after entry: entry-bar hi/lo
+            # includes pre-entry price and faked TP/SL/lock hits.
+            if t >= float(pos["opened"]):
               d = 1 if pos["side"] == "long" else -1
               # Exit-side bar range: bid for long, ask for short.
               opx, hix, lox = exit_bar_range(d, op, hi, lo)
@@ -1025,7 +1032,10 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     if cs:
         st["last_bar"] = cs[-1][0]
     # --- final live-price check (between bars) ---
-    for pos in list(all_positions(st)):
+    # Stale/foreign feed must not adjudicate exits: MT5 SL/TP still
+    # protects the real leg; paper waits for fresh Exness tick.
+    _live_ok = SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45
+    for pos in list(all_positions(st)) if _live_ok else []:
         d = 1 if pos["side"] == "long" else -1
         # MT5 triggers long SL/TP on bid, short on ask; mid fired
         # paper closes half a spread early/late vs MT5.

@@ -33,3 +33,8 @@ def test_layer_gap_survives_closed_layer():
     ok, why = bot.layer_allowed(p, 3618.0, "short", -14, "down",
                                 100000, True)
     assert not ok and "jeda" in why
+
+def test_lock_trigger_inside_tp_small_atr():
+    lv = bot.w75_levels(3620.0, -1, 1.0)
+    assert abs(lv["be_trig_px"] - 3620.0) < abs(lv["tp"] - 3620.0)
+    assert abs(lv["lock_px"] - 3620.0) < abs(lv["be_trig_px"] - 3620.0)

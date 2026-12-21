@@ -7,6 +7,19 @@
 # replacement) restarts it within one cron window.
 set -u
 cd ~/workspace/gold-paper-bot || exit 1
+# Watchdog first: flock-exit used to skip stream/proxy checks for
+# the daemon's whole 25m life; a dead stream killed dashboard STOP.
+if ! (exec 3<>/dev/tcp/127.0.0.1/18080) 2>/dev/null; then
+  nohup python3 ~/workspace/mt5-exness/proxy_fwd.py > ~/workspace/mt5-exness/proxy_fwd.log 2>&1 &
+  sleep 2
+fi
+if ! pgrep -f "[m]t5_stream.py" >/dev/null 2>&1; then
+  nohup .venv/bin/python mt5_stream.py >> .stream.log 2>&1 &
+elif [ -f .stream-status.json ] && [ $(( $(date +%s) - $(stat -c %Y .stream-status.json) )) -gt 30 ]; then
+  pkill -f "[m]t5_stream.py" || true
+  sleep 1
+  nohup .venv/bin/python mt5_stream.py >> .stream.log 2>&1 &
+fi
 exec 9>.run_all.lock
 flock -n 9 || { echo "already running"; exit 0; }
 # NEVER reset control.json: that resurrected START after a dashboard STOP.

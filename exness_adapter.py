@@ -960,7 +960,39 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                 pass
         closed_any = False
         for pos, leg, tag, is_base in leg_rows:
-            if not is_base or tag in matched:
+            if tag in matched:
+                continue
+            if not is_base:
+                # Layer hit SL/TP on MT5 first: reconcile paper leg
+                # (was phantom forever, PnL double-counted at base
+                # close). Book deal exit/PnL, no replacement.
+                _ids = {d.position_id for d in hist_raw
+                        if getattr(d, "comment", "") == tag
+                        and getattr(d, "entry", "") == "IN"}
+                _out = [d for d in hist_raw
+                        if getattr(d, "entry", "") == "OUT"
+                        and d.position_id in _ids]
+                if _out:
+                    _vol = sum(d.volume for d in _out) or 1
+                    _exit = sum(d.price * d.volume for d in _out) / _vol
+                    _pnl = round(sum(d.profit for d in _out), 2)
+                    _cm = str(getattr(_out[-1], "comment", "") or "")
+                    _reason = ("SL" if "[sl" in _cm else
+                               "TP" if "[tp" in _cm else "MT5-closed")
+                    st["trades"] = (st.get("trades") or []) + [
+                        {**leg, "exit": _exit,
+                         "reason": f"layer {leg.get('layer')} {_reason}",
+                         "pnl": _pnl,
+                         "closed": time.strftime(
+                             "%Y-%m-%dT%H:%M:%S+00:00",
+                             time.gmtime(_out[-1].time))}]
+                    st["equity"] = round(st.get("equity", 0) + _pnl, 2)
+                    pos["layers"] = [l for l in pos.get("layers") or []
+                                     if l is not leg]
+                    closed_any = True
+                    events.append(f"MT5/paper closed layer {tag} "
+                                  f"({_reason} @ {_exit:.3f}, "
+                                  f"pnl Rp{_pnl:,.0f})")
                 continue
             pos_tags = [t for pp, _, t, _ in leg_rows if pp is pos]
             # OUT deals carry '[sl ...]'/'[tp ...]' comments, not the
@@ -979,9 +1011,14 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
             base_out = [d for d in out_deals if d.position_id in base_ids]
             beyond = False
             if tick:
-                mid = (tick["bid"] + tick["ask"]) / 2
-                beyond = (mid <= pos["sl"] or mid >= pos["tp"]) if pos["side"] == "long" \
-                    else (mid >= pos["sl"] or mid <= pos["tp"])
+                # Exit side: long triggers on bid, short on ask.
+                px = tick["bid"] if pos["side"] == "long" else tick["ask"]
+                beyond = (px <= pos["sl"] or px >= pos["tp"]) if pos["side"] == "long" \
+                    else (px >= pos["sl"] or px <= pos["tp"])
+                # Never-mirrored leg (no IN deal, never opened):
+                # beyond-close would book a phantom + replacement.
+                if not base_ids and tag not in _OPENED_TAGS:
+                    beyond = False
             if base_out:
                 vol = sum(d.volume for d in base_out) or 1
                 exit_px = sum(d.price * d.volume for d in base_out) / vol
@@ -995,8 +1032,8 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                 # price already through SL/TP: close paper at the
                 # crossed level (all its legs) instead of deadlock.
                 d = 1 if pos["side"] == "long" else -1
-                mid = (tick["bid"] + tick["ask"]) / 2
-                hit_tp = (mid >= pos["tp"]) if d > 0 else (mid <= pos["tp"])
+                px = tick["bid"] if d > 0 else tick["ask"]
+                hit_tp = (px >= pos["tp"]) if d > 0 else (px <= pos["tp"])
                 exit_px = pos["tp"] if hit_tp else pos["sl"]
                 reason = "TP" if hit_tp else "SL"
                 fx = float(pos.get("fx_usdidr") or st.get("fx_usdidr") or 16700)
@@ -1084,15 +1121,23 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                 if need_m > acc.equity - used:
                     events.append(f"skip open {lt}: margin tidak cukup lot {lots}")
                     continue
-            except Exception:
-                pass
+            except Exception as e:
+                events.append(f"skip open {lt}: margin check gagal {e}")
+                continue
             fn = c.buy if leg["side"] == "long" else c.sell
             open_sl, open_tp = clamp_sltp(
                 leg["side"],
                 mt5_lock_sl(leg, leg.get("entry"),
                             (tick or {}).get("spread", 0.2)),
                 leg["tp"], tick)
-            res = fn(symbol, lots, sl=open_sl, tp=open_tp, comment=lt)
+            try:
+                res = fn(symbol, lots, sl=open_sl, tp=open_tp, comment=lt)
+            except Exception as e:
+                # Order may have reached server: record tag so next
+                # cycle cannot duplicate it; book/history reconciles.
+                _record_opened_tag(lt)
+                events.append(f"open demo ERROR {lt}: {e}")
+                continue
             if retcode_ok(res):
                 _RECENT_OPENS[lt] = time.time()
                 _record_opened_tag(lt)
