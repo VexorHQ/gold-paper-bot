@@ -104,6 +104,22 @@ def pair_active(selection, symbol, paper_count, mt5_count, pending=0):
             or mt5_count > 0 or pending > 0)
 
 
+def mt5_lock_sl(leg, price_open, spread=0.2):
+    """Profit-lock SL for the MT5 leg. Paper lock is only ~0.15pt
+    (0.05xATR5) beyond paper entry -- less than spread + entry
+    slippage paper->MT5 -- so the lock SL landed BELOW the MT5 fill
+    and a paper-profit lock closed at a real loss on MT5 (verified
+    22 Dec: [sl 3618.80] net -Rp77rb). Clamp an armed lock to at
+    least a small profit beyond the actual MT5 entry."""
+    want = round(leg["sl"], 2)
+    if not leg.get("be") or not price_open:
+        return want
+    buf = max(0.1, (spread or 0.2) * 0.5)
+    if leg["side"] == "long":
+        return round(max(want, price_open + buf), 2)
+    return round(min(want, price_open - buf), 2)
+
+
 def history_cache_ok(prev, balance, cur_tickets, cache_age):
     """Reuse cached deals while nothing closed: an OPEN adds a ticket
     but cannot change deal history, so only a disappeared ticket, a
@@ -804,11 +820,38 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
     # leg's profit-lock SL was never pushed to MT5 that cycle — the
     # lock existed in paper only (observed 21 Dec 2026, 4 losses).
     if paper:
+        # Align paper entry to the actual MT5 fill once per leg:
+        # paper entry is the decision tick, MT5 fill seconds later
+        # can differ by more than the whole profit-lock distance.
+        # Shift entry/lock/trigger/SL/TP by the fill diff so paper
+        # and MT5 describe the same trade (distances preserved).
+        _aligned = False
+        for lt, leg in zip(leg_tags, legs):
+            p = matched.get(lt)
+            if not p or leg.get("mt5_entry_synced") or leg.get("be"):
+                continue
+            diff = round(float(p.price_open) - float(leg["entry"]), 3)
+            if abs(diff) > 0.01:
+                for k in ("entry", "sl", "tp", "lock_px", "be_trig_px"):
+                    if leg.get(k) is not None:
+                        leg[k] = round(leg[k] + diff, 3)
+                events.append(f"entry disamakan ke fill MT5 {lt} "
+                              f"({diff:+.2f})")
+                _aligned = True
+            leg["mt5_entry_synced"] = True
+            _aligned = True
+        if _aligned:
+            tmp = state_path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(st, f)
+            os.replace(tmp, state_path)
         for lt, leg in zip(leg_tags, legs):
             p = matched.get(lt)
             if not p:
                 continue
-            want_sl = round(leg["sl"], 2)
+            _tk = cached_tick(symbol, max_age=10.0)
+            want_sl = mt5_lock_sl(leg, getattr(p, "price_open", 0),
+                                  (_tk or {}).get("spread", 0.2))
             if abs((p.sl or 0) - want_sl) > 0.005 or abs((p.tp or 0) - round(leg["tp"], 2)) > 0.005:
                 try:
                     res = c.modify_sl_tp(symbol, p.ticket, sl=want_sl,

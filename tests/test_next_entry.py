@@ -214,3 +214,12 @@ class DaemonHelpers(unittest.TestCase):
         self.assertFalse(adapter.history_cache_ok(prev, 100.0, [1], 10))
         self.assertFalse(adapter.history_cache_ok(prev, 101.0, [1, 2], 10))
         self.assertFalse(adapter.history_cache_ok(prev, 100.0, [1, 2], 999))
+    def test_lock_sl_never_below_mt5_entry(self):
+        leg = {"side": "long", "sl": 3618.80, "be": True}
+        # paper lock below MT5 fill 3619.26 -> clamped to profit
+        self.assertGreater(adapter.mt5_lock_sl(leg, 3619.26, 0.2), 3619.26)
+        leg = {"side": "short", "sl": 3620.10, "be": True}
+        self.assertLess(adapter.mt5_lock_sl(leg, 3619.50, 0.2), 3619.50)
+        # unarmed initial SL untouched
+        leg = {"side": "long", "sl": 3614.0, "be": False}
+        self.assertEqual(adapter.mt5_lock_sl(leg, 3619.26, 0.2), 3614.0)
