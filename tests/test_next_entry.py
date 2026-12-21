@@ -209,10 +209,10 @@ class AdapterLegs(unittest.TestCase):
 
 class TightenedSLTP(unittest.TestCase):
     def test_config(self):
-        assert bot.PAIR_CFG["XAUUSDm"]["sl_atr5"] == 1.5
-        assert bot.PAIR_CFG["XAUUSDm"]["tp_atr5"] == 0.5
-        assert bot.PAIR_CFG["BTCUSDm"]["sl_atr5"] == 1.25
-        assert bot.PAIR_CFG["BTCUSDm"]["tp_atr5"] == 0.5
+        assert bot.PAIR_CFG["XAUUSDm"]["sl_atr5"] == 1.0
+        assert bot.PAIR_CFG["XAUUSDm"]["tp_atr5"] == 0.35
+        assert bot.PAIR_CFG["BTCUSDm"]["sl_atr5"] == 0.9
+        assert bot.PAIR_CFG["BTCUSDm"]["tp_atr5"] == 0.35
 
 if __name__ == "__main__":
     unittest.main()

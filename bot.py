@@ -41,8 +41,8 @@ PAIR_CFG = {
     "XAUUSDm": {"contract": 100.0, "state": "state.json",
                 "market": "market.json", "spread": 0.30, "label": "EMAS",
                 # Gold winrate-75 levels unchanged (18 Dec 2026).
-                "sl_atr5": 1.5, "tp_atr5": 0.5,
-                "be_trig_atr5": 0.1, "lock_atr5": 0.05},
+                "sl_atr5": 1.0, "tp_atr5": 0.35,
+                "be_trig_atr5": 0.07, "lock_atr5": 0.03},
     "BTCUSDm": {"contract": 1.0, "state": "state_btc.json",
                 "market": "market_btc.json", "spread": 6.4, "label": "BITCOIN",
                 # BTC candidate applied 19 Dec 2026 on Junes ACC
@@ -51,8 +51,8 @@ PAIR_CFG = {
                 # Applies to NEW BTC entries only; open position keeps
                 # its stored SL/TP/lock. Observe 100 opens / max 25
                 # losses on MT5 before calling it proven.
-                "sl_atr5": 1.25, "tp_atr5": 0.5,
-                "be_trig_atr5": 0.25, "lock_atr5": 0.1},
+                "sl_atr5": 0.9, "tp_atr5": 0.35,
+                "be_trig_atr5": 0.18, "lock_atr5": 0.07},
 }
 CFG = PAIR_CFG.get(SYMBOL, PAIR_CFG["XAUUSDm"])
 CONTRACT = CFG["contract"]
@@ -73,7 +73,7 @@ PROFIT_CAP_PCT = None     # no 20-50% (or any %) profit cap / profit halt
 SL_COOLDOWN_SEC = 0  # always-open: no waiting after SL
 TIME_EXIT_SEC = 10*60*60  # winrate-75 config: 10h time-exit (backtest TE600m)
 # Winrate-75 distances in ATR(5m) units, per pair (see PAIR_CFG):
-# gold SL1.5/TP0.5/trig0.1/lock0.05; BTC SL1.25/TP0.5/trig0.25/lock0.1 (tightened again 22 Dec 2026, Junes order; new entries only)
+# gold SL1.0/TP0.35/trig0.07/lock0.03; BTC SL0.9/TP0.35/trig0.18/lock0.07 (tightened again 22 Dec 2026, Junes order; new entries only)
 W75_SL_ATR5 = CFG["sl_atr5"]
 W75_TP_ATR5 = CFG["tp_atr5"]
 W75_BE_TRIG_ATR5 = CFG["be_trig_atr5"]  # favorable move arming profit lock
