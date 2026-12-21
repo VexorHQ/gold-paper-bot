@@ -230,8 +230,11 @@ def main():
             except Exception as e:
                 log("init_trading:", e)
             c.get_symbols()
-            for sym in SYMBOLS:
-                c.subscribe_by_name(sym)
+            # ONE variadic subscribe: calling subscribe_by_name per
+            # symbol REPLACES the previous subscription, so only the
+            # last symbol (BTC) streamed and gold froze between the
+            # ~25s adapter cycles (21 Dec 2026, last_bid stayed null).
+            c.subscribe_by_name(*SYMBOLS)
             c.on_tick(on_tick)
             c.start_tick_listener()
             log("MT5 tick listener live", SYMBOLS)
