@@ -690,13 +690,37 @@ def feed(c, symbol=None, market_file=None):
             "balance": data["balance"], "bars_1m": len(m1)}
 
 
+def _paper_key(p):
+    if p.get("opened_iso"):
+        return (p.get("entry_id") or f"{p.get('opened')}-{p.get('side')}",
+                p["opened_iso"])
+    return (p.get("opened"), p.get("side"), p.get("entry"),
+            p.get("sl"), p.get("tp"))
+
 def paper_positions(st):
+    """Open paper entries, deduped by entry identity (entry_id +
+    opened_iso), never dict equality. The saved `position` alias
+    stops equalling the list copy once entry alignment shifts the
+    list copy to the MT5 fill; the old equality check then treated
+    the alias as another entry every cycle and sync kept opening
+    base+legacy-layer duplicates GS-<opened>-2/-3/... on MT5
+    (22 Dec 2026). Normalizes st in place so any state write from
+    sync persists the cleaned list."""
     poss = st.get("positions")
     if not isinstance(poss, list):
         poss = [st["position"]] if st.get("position") else []
-    elif st.get("position") and st["position"] not in poss:
-        poss = [st["position"]] + poss
-    return poss
+    seen = set(); deduped = []
+    for p in poss:
+        k = _paper_key(p)
+        if k in seen:
+            continue
+        seen.add(k); deduped.append(p)
+    alias = st.get("position")
+    if alias and _paper_key(alias) not in seen:
+        deduped.insert(0, alias)
+    st["positions"] = deduped
+    st["position"] = deduped[0] if deduped else None
+    return deduped
 
 def paper_legs(st, prefix="GS-"):
     """(position, leg, tag, is_base) for every independent entry,

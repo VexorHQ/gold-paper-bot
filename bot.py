@@ -465,18 +465,45 @@ def leg_pnl(leg, exit_px):
     d = 1 if leg["side"] == "long" else -1
     return ((exit_px - leg["entry"]) * d - SPREAD/2) * leg["units"] * float(leg.get("fx_usdidr") or FX)
 
+def _position_key(p):
+    # Identity of one independent entry. entry_id alone can collide
+    # for two entries opened in the same second; opened_iso carries
+    # microseconds for live entries, so the pair is unique per entry
+    # while exact state copies (alias/duplicates) share both.
+    if p.get("opened_iso"):
+        return (p.get("entry_id") or f"{p.get('opened')}-{p.get('side')}",
+                p["opened_iso"])
+    # Legacy entries without opened_iso: exact copies share levels,
+    # distinct same-second entries differ in entry/SL/TP.
+    return (p.get("opened"), p.get("side"), p.get("entry"),
+            p.get("sl"), p.get("tp"))
+
 def all_positions(st):
     """All open independent entries. Normalizes legacy state:
     st['positions'] is the list, st['position'] aliases the oldest
-    (dashboard/adapter compat)."""
+    (dashboard/adapter compat).
+
+    Dedupe by entry identity, NEVER by dict equality: after the
+    adapter aligns the list copy's entry to the MT5 fill, the saved
+    alias no longer equals it, so an equality check re-inserted the
+    alias as a NEW position every cycle — each copy carried the
+    legacy layer leg, and the adapter kept opening base+layer
+    duplicates (GS-<opened>-2, -3, ... -11) on MT5 (22 Dec 2026)."""
     poss = st.get("positions")
     if not isinstance(poss, list):
         poss = [st["position"]] if st.get("position") else []
-        st["positions"] = poss
-    elif st.get("position") and st["position"] not in poss:
-        poss.insert(0, st["position"])
-    st["position"] = poss[0] if poss else None
-    return poss
+    seen = set(); deduped = []
+    for p in poss:
+        k = _position_key(p)
+        if k in seen:
+            continue
+        seen.add(k); deduped.append(p)
+    alias = st.get("position")
+    if alias and _position_key(alias) not in seen:
+        deduped.insert(0, alias)
+    st["positions"] = deduped
+    st["position"] = deduped[0] if deduped else None
+    return deduped
 
 def pending_next_entries(st):
     try:
@@ -672,8 +699,9 @@ def close_position(st, events, exit_px, reason, when_ts, pos=None):
         # replacement entry; time-exit queues none.
         st["pending_next_entries"] = pending_next_entries(st) + 1
     events.append(f"closed {pos['side']} {reason} pnl {pnl:+.2f}")
-    if pos in poss:
-        poss.remove(pos)
+    # Remove by identity: equality could remove a different entry
+    # whose dict happens to compare equal.
+    st["positions"] = poss = [p for p in poss if p is not pos]
     st["position"] = poss[0] if poss else None
 
 def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
@@ -733,7 +761,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                   close_position(st, events, fill, "TP", bar_end, pos)
               elif bar_end - pos["opened"] >= pos.get("time_exit_sec", 60*60):
                   close_position(st, events, cl, "time", bar_end, pos)
-              if pos in all_positions(st) and arm_profit_lock(pos, hi, lo, armed_ts=bar_end):
+              if any(p is pos for p in all_positions(st)) and arm_profit_lock(pos, hi, lo, armed_ts=bar_end):
                   events.append(f"profit lock armed, sl->{pos['sl']:.2f}")
         # --- entry signal on this bar ---
         if i < 4 or bar_end < now_ts - 12 * 60:
@@ -799,7 +827,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
             close_position(st, events, pos["tp"], "TP", now_ts, pos)
         elif now_ts - pos["opened"] >= pos.get("time_exit_sec", 60*60):
             close_position(st, events, px, "time", now_ts, pos)
-        if pos in all_positions(st) and arm_profit_lock(pos, px, px,
+        if any(p is pos for p in all_positions(st)) and arm_profit_lock(pos, px, px,
                                               armed_ts=now_ts):
             events.append(f"profit lock armed, sl->{pos['sl']:.2f}")
     # --- OPEN ON START (aggressive demo, Junes 17 Dec 2026) ---

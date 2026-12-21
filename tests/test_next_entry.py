@@ -165,6 +165,38 @@ class NextEntryProcess(unittest.TestCase):
                          "tp_sl_hit")
         self.assertTrue(any("hit TP/SL" in e for e in events))
 
+class AliasDedupe(unittest.TestCase):
+    def test_alias_after_fill_alignment_not_reinserted(self):
+        # 22 Dec 2026: adapter shifted the list copy to the MT5 fill,
+        # the saved alias kept the pre-fill entry, dict equality
+        # failed and the alias was re-inserted as a new position
+        # every cycle, each copy re-opening base+legacy layer on MT5.
+        import copy
+        listed = pos(opened=111, entry=3629.857, entry_id="111-long",
+                     opened_iso="2026-12-21T14:53:30.128015+00:00",
+                     layers=[{"side": "long", "layer": 1,
+                              "opened": 222, "entry": 3623.853}])
+        alias = copy.deepcopy(listed)
+        alias["entry"] = 3631.267  # pre-alignment alias
+        st = {"positions": [listed, copy.deepcopy(listed),
+                            copy.deepcopy(listed)],
+              "position": alias}
+        poss = bot.all_positions(st)
+        self.assertEqual(len(poss), 1)
+        self.assertIs(st["position"], listed)
+        # repeated normalization stays at one (no growth per cycle)
+        self.assertEqual(len(bot.all_positions(st)), 1)
+        rows = adapter.paper_legs(st)
+        self.assertEqual([t for _, _, t, _ in rows],
+                         ["GS-111", "GS-111-L1"])
+    def test_same_second_distinct_entries_kept(self):
+        a = pos(opened=111, entry_id="111-long",
+                opened_iso="2026-12-21T14:53:30.100000+00:00")
+        b = pos(opened=111, entry_id="111-long",
+                opened_iso="2026-12-21T14:53:30.900000+00:00")
+        st = {"positions": [a, b], "position": a}
+        self.assertEqual(len(bot.all_positions(st)), 2)
+
 class AdapterLegs(unittest.TestCase):
     def test_tags_per_entry_plus_legacy_layer(self):
         a = pos(opened=111, layers=[{"side": "long", "layer": 1}])
