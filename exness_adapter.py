@@ -644,6 +644,25 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
         except Exception as e:
             stale_failed = True
             events.append(f"stale close failed {p.ticket}: {e}")
+    # Sync SL/TP of every matched leg FIRST, unconditionally. This used
+    # to live in an elif after the open-missing-leg branch, so whenever
+    # a leg was missing (e.g. a fresh layer not yet mirrored) the base
+    # leg's profit-lock SL was never pushed to MT5 that cycle — the
+    # lock existed in paper only (observed 21 Dec 2026, 4 losses).
+    if paper:
+        for lt, leg in zip(leg_tags, legs):
+            p = matched.get(lt)
+            if not p:
+                continue
+            want_sl = round(leg["sl"], 2)
+            if abs((p.sl or 0) - want_sl) > 0.005 or abs((p.tp or 0) - round(leg["tp"], 2)) > 0.005:
+                try:
+                    res = c.modify_sl_tp(symbol, p.ticket, sl=want_sl,
+                                         tp=round(leg["tp"], 2))
+                    events.append(f"SL/TP synced {lt}" if retcode_ok(res)
+                                  else f"sl/tp sync FAILED {lt}: {res}")
+                except Exception as e:
+                    events.append(f"sl/tp sync failed {lt}: {e}")
     if paper and len(matched) < len(legs) and stale_failed:
         events.append("skip open: stale position still open (anti-duplicate)")
     elif paper and len(matched) < len(legs):
@@ -777,26 +796,24 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                 if opened:
                     break
                 time.sleep(0.5)
+            if opened:
+                # Broker can drop SL/TP from a market order: verify the
+                # leg on the book actually carries them, fix at once.
+                q = opened[0]
+                if abs((q.sl or 0) - round(leg["sl"], 2)) > 0.005 or abs((q.tp or 0) - round(leg["tp"], 2)) > 0.005:
+                    try:
+                        mres = c.modify_sl_tp(symbol, q.ticket,
+                                              sl=round(leg["sl"], 2),
+                                              tp=round(leg["tp"], 2))
+                        events.append(f"SL/TP dipasang sesudah open {lt}: {mres}")
+                    except Exception as e:
+                        events.append(f"SL/TP sesudah open GAGAL {lt}: {e}")
             if opened or retcode_ok(res):
                 events.append(f"opened demo {leg['side']} {lots} lot {lt} sl {leg['sl']:.2f} tp {leg['tp']:.2f}: {res}")
             else:
                 events.append(f"open demo FAILED {lt}: {res}")
     elif paper and matching:
-        for lt, leg in zip(leg_tags, legs):
-            p = matched.get(lt)
-            if not p:
-                continue
-            want_sl = round(leg["sl"], 2)
-            if abs((p.sl or 0) - want_sl) > 0.005 or abs((p.tp or 0) - round(leg["tp"], 2)) > 0.005:
-                try:
-                    res = c.modify_sl_tp(symbol, p.ticket, sl=want_sl,
-                                         tp=round(leg["tp"], 2))
-                    events.append(f"SL/TP synced {lt}" if retcode_ok(res)
-                                  else f"sl/tp sync FAILED {lt}: {res}")
-                except Exception as e:
-                    events.append(f"sl/tp sync failed {lt}: {e}")
-            else:
-                events.append(f"demo position {lt} already open, in sync")
+        events.append("demo position(s) already open, SL/TP synced above")
     elif not paper:
         # Truthful event: the old line claimed "closed" even when every
         # close had just failed MARKET_CLOSED (weekend gold orphan).
