@@ -107,6 +107,13 @@ body[data-dir="l"] .page.active>*{animation-name:pageinL}
 .sltp b{position:absolute;top:-4px;width:3px;height:18px;border-radius:2px;background:#fff;opacity:.85;transform:translateX(-50%);z-index:1}
 #pos-progress-lbl{flex:1;text-align:center;padding:0 6px;font-weight:650;overflow-wrap:anywhere}
 #pos-legs .leg-float{font-weight:750}
+/* Posisi aktif: lebar penuh, bukan 1 kolom grid (dulu ramping setengah layar) */
+.poscard{grid-column:1/-1;padding:18px 16px;border-color:rgba(232,189,90,.34)}
+.poscard #position{margin-top:6px;font-size:21px;font-weight:800;letter-spacing:-.02em;line-height:1.3}
+.poscard .grid{gap:8px}
+.poscard .grid>div{background:var(--elev);border:1px solid var(--line);border-radius:14px;padding:12px 13px;min-width:0}
+.poscard .grid .v{margin-top:4px;font-size:17px;font-weight:750;line-height:1.35}
+#pos-legs{font-size:13.5px;line-height:1.6}
 .lotcard .controls{flex-wrap:wrap;margin-top:10px}
 .lot-preset{flex:1 1 28%;min-height:46px!important;background:var(--elev)!important;color:var(--txt)!important;border:1px solid var(--line);box-shadow:none!important}
 .lot-preset.on{outline:2px solid var(--gold);background:rgba(232,189,90,.16)!important}
@@ -322,17 +329,17 @@ body[data-dir="l"] .page.active>*{animation-name:pageinL}
 <div class="grid">
 <div class="card"><div class="k">Equity MT5 Exness (IDR)</div><div class="v" id="equity">—</div></div>
 <div class="card"><div class="k">Floating P/L MT5</div><div class="v" id="daypnl">—</div></div>
-<div class="card"><div class="k">Posisi aktif MT5 — persis akun demo</div><div class="v" id="position" style="font-size:17px">—</div>
+<div class="card poscard"><div class="k">Posisi aktif MT5 — persis akun demo</div><div class="v" id="position">—</div>
 <div class="grid" style="margin:10px 0 0;grid-template-columns:repeat(2,minmax(0,1fr))">
-<div><div class="k">Entry</div><div class="v" id="pos-entry" style="font-size:16px">—</div></div>
-<div><div class="k">Harga sekarang MT5</div><div class="v" id="pos-now" style="font-size:16px">—</div></div>
-<div><div class="k">Stop Loss</div><div class="v neg" id="pos-sl" style="font-size:16px">—</div></div>
-<div><div class="k">Take Profit</div><div class="v pos" id="pos-tp" style="font-size:16px">—</div></div>
-<div><div class="k">Lot / simbol</div><div class="v" id="pos-lot" style="font-size:16px">—</div></div>
-<div><div class="k">Floating semua leg pair tampil</div><div class="v" id="pos-float" style="font-size:16px">—</div></div>
-<div><div class="k">Jarak ke SL / TP</div><div class="v" id="pos-dist" style="font-size:16px">—</div></div>
+<div><div class="k">Entry</div><div class="v" id="pos-entry">—</div></div>
+<div><div class="k">Harga sekarang</div><div class="v" id="pos-now">—</div></div>
+<div><div class="k">Stop Loss</div><div class="v neg" id="pos-sl">—</div></div>
+<div><div class="k">Take Profit</div><div class="v pos" id="pos-tp">—</div></div>
+<div><div class="k">Lot / simbol</div><div class="v" id="pos-lot">—</div></div>
+<div><div class="k">Floating leg tampil</div><div class="v" id="pos-float">—</div></div>
+<div><div class="k">Jarak ke SL / TP</div><div class="v" id="pos-dist">—</div></div>
+<div><div class="k">Dibuka / durasi</div><div class="v" id="pos-opened">—</div></div>
 <div style="grid-column:1/-1"><div class="k">Posisi harga di antara SL ↔ TP</div><div class="sltp"><b id="pos-entry-mark" style="left:50%;display:none" title="Harga entry (netral)"></b><i id="pos-progress" style="left:50%"></i></div><div class="meterlbl"><span>SL</span><span id="pos-progress-lbl">—</span><span>TP</span></div></div>
-<div><div class="k">Dibuka / durasi</div><div class="v" id="pos-opened" style="font-size:16px">—</div></div>
 <div style="grid-column:1/-1"><div class="k">Semua entry + layer — SL/TP tiap leg</div><div id="pos-legs" style="margin-top:6px">—</div></div>
 </div></div>
 </div>
