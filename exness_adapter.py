@@ -587,24 +587,28 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
     real = [p for p in c.get_positions() if getattr(p, "symbol", "") == symbol]
     gs = [p for p in real if str(getattr(p, "comment", "")).startswith(prefix)]
     tag = f"{prefix}{int(paper['opened'])}" if paper else None
-    matching = [p for p in gs if p.comment == tag]
-    if paper and not matching:
-        # Comment can be lost/rewritten by server; a same-direction
-        # position with (near) identical SL/TP IS the mirror — opening
-        # another one stacks duplicates (seen 17 Dec: 3 shorts).
-        want = "BUY" if paper["side"] == "long" else "SELL"
-        matching = [p for p in real if p.type == want
-                    and abs((p.sl or 0) - round(paper["sl"], 2)) < 0.05
-                    and abs((p.tp or 0) - round(paper["tp"], 2)) < 0.05]
-    # Strict one-position mirror (Junes 17 Dec 2026, "why two
-    # positions"): ANY symbol position that is not the current mirror
-    # is stale and closed — including comment-less leftovers. A GS
-    # position partially closed keeps trading with an empty comment;
-    # treating it as "manual, untouched" left a BUY hedge open while
-    # the bot opened a SELL. This is a bot demo account: one position.
+    # Layering (21 Dec 2026): base leg + max 1 layer leg, each mirrored
+    # with its own tag GS-<opened> / GS-<opened>-L1. Anything else on
+    # this symbol is stale and closed (anti-duplicate, 17 Dec rule).
+    legs = ([paper] + list(paper.get("layers") or [])) if paper else []
+    leg_tags = [tag] + [f"{tag}-L{leg.get('layer', i+1)}"
+                        for i, leg in enumerate(legs[1:])]
+    matched = {}  # tag -> real position
+    for lt, leg in zip(leg_tags, legs):
+        m = [p for p in gs if p.comment == lt and p not in matched.values()]
+        if not m:
+            want = "BUY" if leg["side"] == "long" else "SELL"
+            m = [p for p in real if p not in matched.values()
+                 and p.type == want
+                 and abs((p.sl or 0) - round(leg["sl"], 2)) < 0.05
+                 and abs((p.tp or 0) - round(leg["tp"], 2)) < 0.05
+                 and abs(float(getattr(p, "volume", 0) or 0)
+                         - float(leg.get("units", 0))
+                         / float(leg.get("contract_size") or 100.0)) < 0.005]
+        if m:
+            matched[lt] = m[0]
+    matching = list(matched.values())
     stale = [p for p in real if p not in matching]
-    if len(matching) > 1:
-        stale += matching[1:]; matching = matching[:1]
     events = []
     stale_failed = False
     stale_closed = 0
@@ -640,9 +644,9 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
         except Exception as e:
             stale_failed = True
             events.append(f"stale close failed {p.ticket}: {e}")
-    if paper and not matching and stale_failed:
+    if paper and len(matched) < len(legs) and stale_failed:
         events.append("skip open: stale position still open (anti-duplicate)")
-    elif paper and not matching:
+    elif paper and len(matched) < len(legs):
         # If MT5 already closed this exact trade (SL/TP hit there first),
         # reopening it would resurrect a dead trade. Check deal history.
         closed_tag = False
@@ -723,75 +727,76 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
             events.append(f"price beyond SL/TP; paper closed {trade['reason']} @ {exit_px:.2f} pnl Rp{pnl:,.0f}, fresh entry next run")
             return {"mode": "sync-live-demo", "events": events,
                     "paper_position": None, "real_positions": len(real)}
-        # Volume from the paper position itself, not lot.json re-read:
-        # changing lot between entry and sync must not desync MT5.
-        lots = round(min(1.00, max(0.01, float(paper.get("units", 1)) / float(paper.get("contract_size") or 100.0))), 2)
+        # Open each missing leg (base and/or layer) at its own lot.
         budget = st["equity"] * RISK_PCT
         if not tick:
             events.append("skip open: no MT5 tick to validate SL/TP")
             return {"mode": "sync-live-demo", "events": events,
                     "paper_position": paper["side"], "real_positions": len(real)}
-        # BOTH-pair margin guard: never send an order the account
-        # cannot margin because the other pair just consumed it.
-        # Estimate from the live book (server free_margin is misparsed
-        # by mt5direct, see write_status).
-        try:
-            acc = account_summary(c)
-            lev = acc.account.leverage
-            if not lev or lev > 10000:
-                import struct
-                lev = struct.unpack_from("<I", acc.account.raw.payload, 111)[0]
-            fx_m = float(paper.get("fx_usdidr") or st.get("fx_usdidr") or 16700)
-            used = sum(p.volume * p.contract_size * p.price_current
-                       * fx_m / lev for p in c.get_positions())
-            need_m = (lots * float(paper.get("contract_size") or 100.0)
-                      * ((tick["bid"] + tick["ask"]) / 2) * fx_m / lev)
-            if need_m > acc.equity - used:
-                events.append(
-                    f"skip open: margin tidak cukup untuk {symbol} "
-                    f"lot {lots} (butuh ±Rp{need_m:,.0f}, bebas "
-                    f"±Rp{acc.equity - used:,.0f} sesudah pair lain)")
-                return {"mode": "sync-live-demo", "events": events,
-                        "paper_position": paper["side"],
-                        "real_positions": len(real)}
-        except Exception:
-            pass  # estimate failed: let MT5 decide, as before
-        fn = c.buy if paper["side"] == "long" else c.sell
-        res = fn(symbol, lots, sl=round(paper["sl"], 2),
-                 tp=round(paper["tp"], 2), comment=tag)
-        # Wait for the position book to acknowledge the new position:
-        # publishing right after the order showed positions=1 while
-        # BOTH pairs were open, and a stale book next cycle risks a
-        # duplicate open (21 Dec 2026).
-        opened = []
-        for _ in range(6):
+        for lt, leg in zip(leg_tags, legs):
+            if lt in matched:
+                continue
+            # Layer SL hit on MT5 first: never resurrect a closed leg.
             try:
-                c.init_trading()
+                _h = fetch_history(c); _raw = _h[0] if isinstance(_h, tuple) else (_h or [])
+                _ids = {d.position_id for d in _raw if getattr(d, "comment", "") == lt and getattr(d, "entry", "") == "IN"}
+                if any(getattr(d, "entry", "") == "OUT" and d.position_id in _ids for d in _raw):
+                    events.append(f"skip reopen {lt}: leg sudah tertutup di MT5")
+                    continue
             except Exception:
                 pass
-            opened = [q for q in c.get_positions()
-                      if getattr(q, "symbol", "") == symbol
-                      and str(getattr(q, "comment", "")) == tag]
-            if opened:
-                break
-            time.sleep(0.5)
-        if opened or retcode_ok(res):
-            events.append(f"opened demo {paper['side']} {lots} lot sl {paper['sl']:.2f} tp {paper['tp']:.2f} (risk cap ignored per Junes, budget Rp{budget:,.0f}): {res}")
-        else:
-            events.append(f"open demo FAILED {paper['side']} {lots} lot: {res}")
-    elif paper and matching:
-        p = matching[0]
-        want_sl = round(paper["sl"], 2)  # winrate-75: paper sl = lock level once armed
-        if abs((p.sl or 0) - want_sl) > 0.005 or abs((p.tp or 0) - round(paper["tp"], 2)) > 0.005:
+            lots = round(min(1.00, max(0.01, float(leg.get("units", 1)) / float(leg.get("contract_size") or 100.0))), 2)
             try:
-                res = c.modify_sl_tp(symbol, p.ticket, sl=want_sl,
-                                     tp=round(paper["tp"], 2))
-                events.append("SL/TP synced to MT5" if retcode_ok(res)
-                              else f"sl/tp sync FAILED: {res}")
-            except Exception as e:
-                events.append(f"sl/tp sync failed: {e}")
-        else:
-            events.append("demo position already open, in sync")
+                acc = account_summary(c)
+                lev = acc.account.leverage
+                if not lev or lev > 10000:
+                    import struct
+                    lev = struct.unpack_from("<I", acc.account.raw.payload, 111)[0]
+                fx_m = float(leg.get("fx_usdidr") or st.get("fx_usdidr") or 16700)
+                used = sum(p.volume * p.contract_size * p.price_current
+                           * fx_m / lev for p in c.get_positions())
+                need_m = (lots * float(leg.get("contract_size") or 100.0)
+                          * ((tick["bid"] + tick["ask"]) / 2) * fx_m / lev)
+                if need_m > acc.equity - used:
+                    events.append(f"skip open {lt}: margin tidak cukup lot {lots}")
+                    continue
+            except Exception:
+                pass
+            fn = c.buy if leg["side"] == "long" else c.sell
+            res = fn(symbol, lots, sl=round(leg["sl"], 2),
+                     tp=round(leg["tp"], 2), comment=lt)
+            opened = []
+            for _ in range(6):
+                try:
+                    c.init_trading()
+                except Exception:
+                    pass
+                opened = [q for q in c.get_positions()
+                          if getattr(q, "symbol", "") == symbol
+                          and str(getattr(q, "comment", "")) == lt]
+                if opened:
+                    break
+                time.sleep(0.5)
+            if opened or retcode_ok(res):
+                events.append(f"opened demo {leg['side']} {lots} lot {lt} sl {leg['sl']:.2f} tp {leg['tp']:.2f}: {res}")
+            else:
+                events.append(f"open demo FAILED {lt}: {res}")
+    elif paper and matching:
+        for lt, leg in zip(leg_tags, legs):
+            p = matched.get(lt)
+            if not p:
+                continue
+            want_sl = round(leg["sl"], 2)
+            if abs((p.sl or 0) - want_sl) > 0.005 or abs((p.tp or 0) - round(leg["tp"], 2)) > 0.005:
+                try:
+                    res = c.modify_sl_tp(symbol, p.ticket, sl=want_sl,
+                                         tp=round(leg["tp"], 2))
+                    events.append(f"SL/TP synced {lt}" if retcode_ok(res)
+                                  else f"sl/tp sync FAILED {lt}: {res}")
+                except Exception as e:
+                    events.append(f"sl/tp sync failed {lt}: {e}")
+            else:
+                events.append(f"demo position {lt} already open, in sync")
     elif not paper:
         # Truthful event: the old line claimed "closed" even when every
         # close had just failed MARKET_CLOSED (weekend gold orphan).
