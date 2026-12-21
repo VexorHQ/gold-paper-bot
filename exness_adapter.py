@@ -652,6 +652,11 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
             # blocked new entries via anti-duplicate the whole time.
             res = c.close_position(symbol, p.ticket, lots=p.volume,
                                    pos_type=p.type or "BUY")
+            if getattr(res, "retcode", None) == 10036:
+                stale_closed += 1
+                events.append(f"stale {p.ticket} already closed on "
+                              f"MT5 (10036), book was stale")
+                continue
             # Close is async: retcode ok but the position can still be
             # on the book for ~60-90s (seen 18 Dec 2026: new position
             # opened while the time-exit position was still closing,
@@ -701,7 +706,8 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
         # If MT5 already closed a missing entry (SL/TP hit there
         # first), reopening it would resurrect a dead trade. Check
         # deal history per entry; close only that paper position.
-        tick = capture_tick(c, wait=1.0, symbol=symbol)
+        tick = (capture_tick(c, wait=2.5, symbol=symbol)
+                or capture_tick(c, wait=2.5, symbol=symbol))
         hist_raw = []
         try:
             hist = fetch_history(c)
@@ -801,7 +807,7 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                 continue
             # Layer SL hit on MT5 first: never resurrect a closed leg.
             try:
-                _h = fetch_history(c); _raw = _h[0] if isinstance(_h, tuple) else (_h or [])
+                _raw = hist_raw
                 _ids = {d.position_id for d in _raw if getattr(d, "comment", "") == lt and getattr(d, "entry", "") == "IN"}
                 if any(getattr(d, "entry", "") == "OUT" and d.position_id in _ids for d in _raw):
                     events.append(f"skip reopen {lt}: leg sudah tertutup di MT5")
