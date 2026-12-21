@@ -482,7 +482,7 @@ body[data-dir="l"] .page.active>*{animation-name:pageinL}
 const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>n==null||n===''||!isFinite(Number(n))?'—':Number(n).toLocaleString('id-ID',{minimumFractionDigits:d,maximumFractionDigits:d});
 const num=v=>v==null||v===''||!isFinite(Number(v))?null:Number(v);
-let pairSel='both';try{pairSel=localStorage.getItem('gs_pair')||'both'}catch(e){} try{const qp=new URLSearchParams(location.search).get('pair');if(['xau','btc','both'].includes(qp))pairSel=qp;}catch(e){} if(!['xau','btc','both'].includes(pairSel))pairSel='both';
+let pairSel='xau';try{pairSel=localStorage.getItem('gs_pair')||'xau'}catch(e){} try{const qp=new URLSearchParams(location.search).get('pair');if(['xau','btc','both'].includes(qp))pairSel=qp;}catch(e){} if(!['xau','btc','both'].includes(pairSel))pairSel='xau';
 let btcBid=null,btcAsk=null,lastStateBtc=null,tickDelta={XAUUSDm:0,BTCUSDm:0};
 let viewSel='xau';try{viewSel=localStorage.getItem('gs_view')||'xau'}catch(e){} if(!['xau','btc'].includes(viewSel))viewSel='xau';
 let lastBid=null,lastAsk=null,lastTick=null,lastHistStats=null,stateAt=0,stateAtBySym={},lastState=null,lastEx=null,lastSeq=0,lastMqttAt=0,lastDashAt=0,prevShownBid=null,tickAt=0,tickCount=0;
@@ -504,14 +504,14 @@ function snapStale(sn){if(!sn)return false;const a=snapAgeSec(sn);if(a!=null&&a>
 function drawSpark(){const c=$('spark');if(!c||tickHist.length<2)return;const dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;if(!w)return;c.width=w*dpr;c.height=h*dpr;const x=c.getContext('2d');x.scale(dpr,dpr);const lo=Math.min(...tickHist),hi=Math.max(...tickHist),rg=(hi-lo)||1;const up=tickHist[tickHist.length-1]>=tickHist[0];x.beginPath();tickHist.forEach((v,i)=>{const px=i/(tickHist.length-1)*w,py=h-4-((v-lo)/rg)*(h-10);i?x.lineTo(px,py):x.moveTo(px,py)});x.strokeStyle=up?'#32d583':'#ff5c5c';x.lineWidth=2;x.lineJoin='round';x.stroke();x.lineTo(w,h);x.lineTo(0,h);x.closePath();x.fillStyle=up?'rgba(50,213,131,.12)':'rgba(255,92,92,.12)';x.fill();}
 function histTime(t){return t?new Date(t*1000).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Jakarta'}):'—';}
 const fmtRp=n=>n==null||n===''||!isFinite(Number(n))?'—':Number(n).toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2});
-function histFiltered(){return histDeals.filter(d=>{const net=d.net_profit??d.profit??0;const type=d.type||(d.action==='BUY'?'SELL':'BUY');const pairOk=histPairFilter==='all'||d.symbol===histPairFilter;return pairOk&&(histFilter==='all'||(histFilter==='win'&&net>0)||(histFilter==='loss'&&net<0)||histFilter===type);});}
+function histFiltered(){return histDeals.filter(d=>{const net=num(d.net_profit??d.profit)??0;const type=String(d.type||(d.action==='BUY'?'SELL':'BUY')).toUpperCase();const pairOk=histPairFilter==='all'||d.symbol===histPairFilter;return pairOk&&(histFilter==='all'||(histFilter==='win'&&net>0)||(histFilter==='loss'&&net<0)||histFilter===type);});}
 function renderHistory(){const shown=histFiltered();const total=shown.length,pages=Math.max(1,Math.ceil(total/HIST_PER));histPage=Math.min(Math.max(0,histPage),pages-1);const rows=shown.slice(histPage*HIST_PER,histPage*HIST_PER+HIST_PER);$('hist-page').textContent=total?('Halaman '+(histPage+1)+'/'+pages+' · '+total+' posisi'):'—';
  const hn=$('hist-note');if(hn){const hs=lastHistStats;let note='';
   if(histPairFilter!=='all'&&hs&&hs.by_symbol&&hs.by_symbol[histPairFilter]&&hs.by_symbol[histPairFilter].count>histDeals.filter(d=>d.symbol===histPairFilter).length)
    note='Menampilkan '+histDeals.filter(d=>d.symbol===histPairFilter).length+' posisi closed terakhir dari total '+hs.by_symbol[histPairFilter].count+' '+histPairFilter+' — statistik dihitung dari semua '+hs.by_symbol[histPairFilter].count+', filter/total tampil hanya dari yang dimuat.';
   else if(hs&&hs.count!=null&&hs.count>histDeals.length)
    note='Menampilkan '+histDeals.length+' posisi closed terakhir dari total '+hs.count+' (maks 100 per pair) — statistik dihitung dari semua '+hs.count+', filter/total tampil hanya dari yang dimuat.';
-  hn.textContent=note;}$('hist-prev').disabled=histPage<=0;$('hist-next').disabled=histPage>=pages-1;const netAll=shown.reduce((a,d)=>a+(d.net_profit??d.profit??0),0);const ht=$('hist-total');if(ht){ht.textContent=total?signedRp(netAll):'—';ht.className='v '+(netAll>=0?'pos':'neg');}if(!total){$('trades').textContent=histDeals.length?'Tidak ada posisi yang cocok dengan filter ini.':'Belum ada posisi closed di MT5.';return;}$('trades').innerHTML='<div class="ledger">'+rows.map((d,i)=>{const type=String(d.type||(d.action==='BUY'?'SELL':'BUY')).toUpperCase();const net=num(d.net_profit??d.profit);const btc=d.symbol==='BTCUSDm';const dec=btc?2:3;return '<div class="lrow" style="animation-delay:'+(i*0.045)+'s"><div class="lbadge'+(btc?' btc':'')+'">'+(btc?'BTC':'EMAS')+'</div><div class="lmain"><div class="v"><span class="'+(type==='BUY'?'pos':'neg')+'">'+esc(type)+'</span> '+fmt(d.volume,2)+' lot · '+fmt(d.open_price,btc?2:3)+' → '+fmt(d.price,btc?2:3)+'</div><div class="sub">Tutup '+histTime(d.time)+' · buka '+histTime(d.open_time)+'</div><div class="sub">SL '+(d.sl?fmt(d.sl,dec):'—')+' · TP '+(d.tp?fmt(d.tp,dec):'—')+' · #'+esc(d.position_id||d.deal)+(d.close_deals>1?' · ditutup '+d.close_deals+' tahap, digabung':'')+(d.partial?' · tutup sebagian':'')+'</div></div><div class="lpl '+(net==null?'':net>=0?'pos':'neg')+'">'+signedRp(net)+'<div class="sub">'+(net==null?'—':net>0?'WIN':net<0?'LOSS':'IMPAS')+'</div></div></div>';}).join('')+'</div>';}
+  hn.textContent=note;}$('hist-prev').disabled=histPage<=0;$('hist-next').disabled=histPage>=pages-1;const netAll=shown.reduce((a,d)=>a+(num(d.net_profit??d.profit)??0),0);const ht=$('hist-total');if(ht){ht.textContent=total?signedRp(netAll):'—';ht.className='v '+(netAll>=0?'pos':'neg');}if(!total){$('trades').textContent=histDeals.length?'Tidak ada posisi yang cocok dengan filter ini.':'Belum ada posisi closed di MT5.';return;}$('trades').innerHTML='<div class="ledger">'+rows.map((d,i)=>{const type=String(d.type||(d.action==='BUY'?'SELL':'BUY')).toUpperCase();const net=num(d.net_profit??d.profit);const btc=d.symbol==='BTCUSDm';const dec=btc?2:3;return '<div class="lrow" style="animation-delay:'+(i*0.045)+'s"><div class="lbadge'+(btc?' btc':'')+'">'+(btc?'BTC':'EMAS')+'</div><div class="lmain"><div class="v"><span class="'+(type==='BUY'?'pos':'neg')+'">'+esc(type)+'</span> '+fmt(d.volume,2)+' lot · '+fmt(d.open_price,btc?2:3)+' → '+fmt(d.price,btc?2:3)+'</div><div class="sub">Tutup '+histTime(d.time)+' · buka '+histTime(d.open_time)+'</div><div class="sub">SL '+(d.sl?fmt(d.sl,dec):'—')+' · TP '+(d.tp?fmt(d.tp,dec):'—')+' · #'+esc(d.position_id||d.deal)+(d.close_deals>1?' · ditutup '+esc(d.close_deals)+' tahap, digabung':'')+(d.partial?' · tutup sebagian':'')+'</div></div><div class="lpl '+(net==null?'':net>=0?'pos':'neg')+'">'+signedRp(net)+'<div class="sub">'+(net==null?'—':net>0?'WIN':net<0?'LOSS':'IMPAS')+'</div></div></div>';}).join('')+'</div>';}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB';renderStatus()},1000);
 
@@ -554,7 +554,7 @@ function renderAccount(x){
 }
 
 function renderStats(){
- const net=d=>d.net_profit??d.profit??0;
+ const net=d=>num(d.net_profit??d.profit)??0;
  const typeOf=d=>d.type||(d.action==='BUY'?'SELL':'BUY');
  for(const [key,symbol] of [['xau','XAUUSDm'],['btc','BTCUSDm']]){
   const ds=histDeals.filter(d=>d.symbol===symbol);
@@ -714,7 +714,7 @@ function updatePositionCards(t){
  // Every open position's floating follows ITS OWN symbol tick, in
  // BOTH mode too (old code froze BTC floating between syncs and the
  // main card when it fell back to the other pair's position).
- const x=lastEx,poss=(x&&x.positions_detail)||[];
+ const x=lastEx,poss=(x&&Array.isArray(x.positions_detail))?x.positions_detail:[];
  for(const pp of poss){if(pp.symbol!==t.symbol)continue;
   const pr=liveProfit(pp,t);
   document.querySelectorAll('.leg-float').forEach(el=>{
@@ -731,7 +731,7 @@ function updatePositionCards(t){
   const dd2=posDistances(cur,pos);$('pos-dist').textContent=dd2[0]+' / '+dd2[1];
  }
 }
-function renderBtcPos(){const x=lastEx,poss=((x&&x.positions_detail)||[]).filter(pp=>pp.symbol==='BTCUSDm');
+function renderBtcPos(){const x=lastEx,poss=((x&&Array.isArray(x.positions_detail))?x.positions_detail:[]).filter(pp=>pp.symbol==='BTCUSDm');
  if(!poss.length){$('btc-pos').textContent='Posisi BTC: tidak ada posisi terbuka';return;}
  const t=tickState.BTCUSDm.last;const agg=poss.reduce((a,pp)=>a+(t?liveProfit(pp,t):(num(pp.profit)||0)),0);
  $('btc-pos').innerHTML='Posisi BTC: '+poss.length+' leg ('+poss.map(pp=>esc(pp.type)+' '+fmt(pp.volume,2)+' @ '+fmt(pp.price_open,2)+' SL '+(pp.sl?fmt(pp.sl,2):'—')+' TP '+(pp.tp?fmt(pp.tp,2):'—')).join(' · ')+') · floating <b class="'+(agg>=0?'pos':'neg')+'">'+signedRp(agg)+'</b>';}
@@ -807,7 +807,8 @@ function renderBtcState(s){if(!s||typeof s!=='object')return;
  if(sn.trend)$('btc-trend').textContent=sn.trend.toUpperCase();
  if(sn.price&&(!tickState.BTCUSDm.at||Date.now()-tickState.BTCUSDm.at>5000)){$('btc-price').textContent=fmt(sn.price,2);$('btc-bid').textContent=fmt(sn.price,2);$('btc-sub').textContent='Harga BTCUSDm MT5 terakhir · '+(sn.source||'')+(snapStale(sn)?' · DATA BASI '+ageText(snapAgeSec(sn)):' · tick menyambung ulang');}
  renderSignal(s,'BTCUSDm');}
-function renderPair(){document.querySelectorAll('.pair-btn').forEach(b=>{
+let _pairViewKey='';
+function renderPair(){const _vk=pairSel+'/'+viewSym();const _changed=_vk!==_pairViewKey;_pairViewKey=_vk;document.querySelectorAll('.pair-btn').forEach(b=>{
   const on=b.dataset.pair===pairSel;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);b.style.outline='';b.style.opacity=on?'1':'.75';});
  document.querySelectorAll('.view-btn').forEach(b=>{
   const on=b.dataset.view===(viewSym()==='BTCUSDm'?'btc':'xau');b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);b.style.opacity=on?'1':'.75';
@@ -815,7 +816,7 @@ function renderPair(){document.querySelectorAll('.pair-btn').forEach(b=>{
  $('pair-status').textContent=(pairConfirmed?'Pair aktif: ':'Pair pilihan lokal (menunggu konfirmasi bot): ')+(pairSel==='xau'?'EMAS saja (XAUUSDm)':pairSel==='btc'?'BTC saja (BTCUSDm)':'KEDUANYA (XAUUSDm + BTCUSDm)')+' · tampilan: '+(viewSym()==='BTCUSDm'?'BTC':'EMAS');
  $('hero-sym').textContent=viewSym()==='BTCUSDm'?'BTCUSDm · BITCOIN · MT5 EXNESS':'XAUUSDm · EMAS · MT5 EXNESS';
  $('harga-card').dataset.pair=viewSym()==='BTCUSDm'?'btc':'xau';
- $('btc-card').style.display=(pairSel==='xau'||viewSym()==='BTCUSDm')?'none':'';tickHist.length=0;const spk=$('spark');if(spk){const cx=spk.getContext('2d');cx&&cx.clearRect(0,0,spk.width,spk.height);}var hc=$('harga-card');hc.classList.remove('handoff');void hc.offsetWidth;hc.classList.add('handoff');var sc=document.querySelector('.scene3d');if(sc){sc.classList.remove('flip');void sc.offsetWidth;sc.classList.add('flip');}}
+ $('btc-card').style.display=(pairSel==='xau'||viewSym()==='BTCUSDm')?'none':'';if(_changed)tickHist.length=0;const spk=$('spark');if(spk){const cx=spk.getContext('2d');cx&&cx.clearRect(0,0,spk.width,spk.height);}var hc=$('harga-card');hc.classList.remove('handoff');void hc.offsetWidth;hc.classList.add('handoff');var sc=document.querySelector('.scene3d');if(sc){sc.classList.remove('flip');void sc.offsetWidth;sc.classList.add('flip');}}
 function refreshView(){
  // Hero/checklist/indicators must show the VIEWED pair immediately,
  // from its own last tick/state — never the previous pair's numbers.
@@ -847,7 +848,7 @@ document.querySelectorAll('.pair-btn').forEach(b=>b.addEventListener('click',asy
  const val=pairSel+':'+Math.floor(Date.now()/1000);
  const rs=await Promise.allSettled(MQTT_BROKERS.map(u=>mqttPublishTopic(u,PAIR_TOPIC,val)));
  document.querySelectorAll('.pair-btn').forEach(x=>x.disabled=false);
- if(rs[1]&&rs[1].status==='fulfilled'){
+ if(rs.some(r=>r.status==='fulfilled')){
   try{localStorage.setItem('gs_pair',pairSel)}catch(e){}
   $('pair-status').textContent+=' · terkirim, menunggu konfirmasi bot';
   const tok=pendingPair;setTimeout(()=>{if(pendingPair===tok){pendingPair=null;$('pair-status').textContent+=' · konfirmasi belum tiba';}},90000);
@@ -860,11 +861,11 @@ function syncControlFromSnapshot(sn){
  if(!sn||typeof sn!=='object')return;
  if(['xau','btc','both'].includes(sn.pair_selection)){
   if(pendingPair&&sn.pair_selection===pendingPair.pair)pendingPair=null;
-  pairConfirmed=true;
+  pairConfirmed=sn.pair_selection===pairSel;
   if(!pendingPair&&sn.pair_selection!==pairSel){
    pairSel=sn.pair_selection;try{localStorage.setItem('gs_pair',pairSel)}catch(e){}
    if(pairSel==='xau'||pairSel==='btc')viewSel=pairSel;
-   renderPair();
+   renderPair();refreshView();
   }else renderPair();
  }
  if(typeof sn.enabled==='boolean'){
@@ -873,7 +874,7 @@ function syncControlFromSnapshot(sn){
  }
  if(num(sn.lot_setting)!=null){
   const lot=Number(sn.lot_setting);
-  if(pendingLot&&Math.abs(lot-pendingLot.lot)<0.001)pendingLot=null;
+  if(pendingLot&&Math.abs(lot-pendingLot.lot)<0.001){pendingLot=null;window._lotDirty=false;}
   if(!pendingLot&&!window._lotDirty&&document.activeElement!==$('lot-input')){$('lot-input').value=lot.toFixed(2);$('lot-status').innerHTML='<span class="ok">● Lot aktif '+lot.toFixed(2).replace('.',',')+'</span> · dipakai entry berikutnya';}document.querySelectorAll('.lot-preset').forEach(x=>x.classList.toggle('on',Math.abs(Number(x.dataset.lot)-lot)<0.001));
  }
 }
@@ -909,7 +910,7 @@ function renderExness(x,force){try{
   const el=$('price');el.textContent=fmt(vTick.bid,dec);
   if(prevShownBid!=null&&vTick.bid!==prevShownBid)el.className='price '+(vTick.bid>prevShownBid?'up':'dn');
   prevShownBid=vTick.bid;}
- const poss=x.positions_detail||[];
+ const poss=Array.isArray(x.positions_detail)?x.positions_detail:[];
  const pos=poss.find(pp=>pp.symbol===viewSym())||poss[0];
  renderBtcPos();
  if(x.ticks&&x.ticks.BTCUSDm&&(!tickState.BTCUSDm.at||Date.now()-tickState.BTCUSDm.at>5000)){applyTick({...x.ticks.BTCUSDm,symbol:'BTCUSDm'},true);$('btc-sub').textContent='Harga BTCUSDm dari snapshot MT5 · tick stream menyambung ulang';}
@@ -974,14 +975,14 @@ let botEnabled=null,pendingControl=null,pendingLot=null;
 try{localStorage.removeItem('gs_github_token')}catch(e){}
 if($('btn-login-mt5'))$('btn-login-mt5').addEventListener('click',async()=>{try{await navigator.clipboard.writeText('LOGIN MT5');$('login-status').textContent='Perintah "LOGIN MT5" tersalin. Tempel & kirim ke chat asisten, lalu isi lewat kartu aman.';}catch(e){$('login-status').textContent='Kirim "LOGIN MT5" ke chat asisten, lalu isi lewat kartu aman.';}});
 function renderControl(msg){
- $('btn-start').disabled=botEnabled===null||botEnabled===true||!!pendingControl;
- $('btn-stop').disabled=botEnabled===null||botEnabled===false||!!pendingControl;
+ $('btn-start').disabled=botEnabled===true||!!pendingControl;
+ $('btn-stop').disabled=false;
  const head=botEnabled===null?'<span class="bad">● STATUS BOT MEMUAT…</span>':(botEnabled?'<span class="ok">● BOT START</span>':'<span class="neg">● BOT STOP</span>');
  $('control-status').innerHTML=head+' · '+(msg||'Klik STOP = bot stop entry baru maks ±1 menit, langsung tanpa token. Posisi terbuka tetap dikelola SL/TP.');
 }
 // Direct START/STOP: publish retained MQTT (WSS) to all brokers;
 // bot reads newest retained value each run (<=1 min), no token.
-const MQTT_BROKERS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt','wss://test.mosquitto.org:8081/mqtt'];
+const MQTT_BROKERS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt'];
 const MQTT_TOPIC='goldscalper/vexor/control/9f3ka7x2q8';
 function mqttPacket(type,payload){let rl=[];let n=payload.length;do{let d=n%128;n=Math.floor(n/128);if(n>0)d|=0x80;rl.push(d)}while(n>0);return new Uint8Array([type,...rl,...payload])}
 function mqttStr(str){const b=new TextEncoder().encode(str);return [b.length>>8,b.length&255,...b]}
@@ -1007,11 +1008,12 @@ function mqttPublishTopic(url,topic,value){return new Promise((resolve,reject)=>
  ws.onclose=()=>{if(!settled)done(reject,new Error('ws closed'));};
 })}
 async function setBot(enabled){
+ if(enabled&&!confirm('START bot? Entry baru mengikuti voting, lot aktif.'))return;
  if(!enabled&&!confirm('STOP bot? Tidak ada entry baru. Posisi terbuka tetap dikelola SL/TP.'))return;
  const value=(enabled?'start':'stop')+':'+Math.floor(Date.now()/1000);
  pendingControl={enabled:enabled,at:Date.now()};const tokC=pendingControl;renderControl('Mengirim perintah '+(enabled?'START':'STOP')+'…');
  const res=await Promise.allSettled(MQTT_BROKERS.map(u=>mqttPublish(u,value)));
- const ok=(res[1]&&res[1].status==='fulfilled')?res.filter(r=>r.status==='fulfilled').length:0;
+ const ok=res.filter(r=>r.status==='fulfilled').length;
  if(ok){renderControl('Perintah '+(enabled?'START':'STOP')+' terkirim ('+ok+'/3 broker), menunggu konfirmasi bot maks ±1 menit. Tanpa token.');
   setTimeout(()=>{if(pendingControl===tokC){pendingControl=null;renderControl('Konfirmasi bot belum tiba — status di atas dari snapshot terakhir.');}},90000);}
  else{pendingControl=null;renderControl('Gagal kirim langsung. Kirim "'+(enabled?'START BOT':'STOP BOT')+'" ke chat asisten.');}
@@ -1021,14 +1023,15 @@ const PAIR_TOPIC='goldscalper/vexor/pair/9f3ka7x2q8';
 let lotSending=false;
 async function setLot(lot){
  if(lotSending)return;
- const raw=Number(lot);lot=Math.round(raw*100)/100;
+ const raw=Number(String(lot).replace(',','.'));lot=Math.round(raw*100)/100;
  if(!(raw>=0.01&&raw<=1.00)||Math.abs(raw-lot)>1e-9){$('lot-status').innerHTML='<span class="bad">Lot harus 0,01–1,00 kelipatan 0,01</span>';return;}
+ if(lot>0.10&&!confirm('Lot '+lot.toFixed(2).replace('.',',')+' lebih besar dari metode 0,10. Lanjut?'))return;
  $('lot-input').value=lot.toFixed(2);
  lotSending=true;document.querySelectorAll('.lot-preset,#btn-lot').forEach(x=>x.disabled=true);
  $('lot-status').textContent='Mengirim lot '+lot.toFixed(2)+'…';
  const value=lot.toFixed(2)+':'+Math.floor(Date.now()/1000);
  const res=await Promise.allSettled(MQTT_BROKERS.map(u=>mqttPublishTopic(u,LOT_TOPIC,value)));
- const ok=(res[1]&&res[1].status==='fulfilled')?res.filter(r=>r.status==='fulfilled').length:0;
+ const ok=res.filter(r=>r.status==='fulfilled').length;
  lotSending=false;document.querySelectorAll('.lot-preset,#btn-lot').forEach(x=>x.disabled=false);
  if(ok){pendingLot={lot:lot,at:Date.now()};const tokL=pendingLot;$('lot-status').innerHTML='<span class="ok">● Lot '+lot.toFixed(2)+' terkirim</span> ('+ok+'/3 broker), menunggu konfirmasi bot…';
   setTimeout(()=>{if(pendingLot===tokL){pendingLot=null;$('lot-status').innerHTML='<span class="bad">Konfirmasi lot belum tiba — cek lot aktif di snapshot.</span>';}},90000);}
@@ -1061,7 +1064,7 @@ function mqttSubscribe(){
  ws.onopen=()=>{if(dead())return;const cid='gsd-'+Math.random().toString(36).slice(2,12);
   ws.send(mqttPacket(0x10,[...mqttStr('MQTT'),4,2,0,60,...mqttStr(cid)]));};
  ws.onmessage=ev=>{
-  if(dead())return;
+  if(dead())return;lastMsgAt=Date.now();
   const d=new Uint8Array(ev.data);
   const nb=new Uint8Array(buf.length+d.length);nb.set(buf);nb.set(d,buf.length);buf=nb;
   if(buf.length>8388608){fail();return;} // overflow: reconnect, never desync-clear
@@ -1139,8 +1142,9 @@ async function fresh(){
 }
 renderControl();renderPair();
 mqttSubscribe();
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){mqttEnsure();lastDashAt=0;lastFetchAt=0;fresh();}});
-window.addEventListener('online',()=>{mqttEnsure();lastDashAt=0;lastFetchAt=0;fresh();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){mqttEnsure();fresh();}});
+window.addEventListener('pageshow',e=>{if(e.persisted){mqttEnsure();fresh();}});
+window.addEventListener('online',()=>{mqttEnsure();fresh();});
 window.addEventListener('resize',()=>drawSpark());
 fresh();setInterval(fresh,60000);
 </script><script>
@@ -1155,9 +1159,9 @@ fresh();setInterval(fresh,60000);
     window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(function(reg){
       document.addEventListener('visibilitychange',function(){if(!document.hidden)reg.update().catch(function(){});});
     }).catch(function(){});
-    var swReloaded=false;
+    var swReloaded=false,hadController=!!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange',function(){
-      if(swReloaded)return;swReloaded=true;location.reload();
+      if(swReloaded||!hadController)return;swReloaded=true;location.reload();
     }); });
   }
 })();
