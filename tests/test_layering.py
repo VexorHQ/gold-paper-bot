@@ -73,7 +73,7 @@ if __name__ == "__main__":
 
 class TightenedSLTP(unittest.TestCase):
  def test_config(self):
-    assert bot.PAIR_CFG["XAUUSDm"]["sl_atr5"] == 3.0
-    assert bot.PAIR_CFG["XAUUSDm"]["tp_atr5"] == 1.0
-    assert bot.PAIR_CFG["BTCUSDm"]["sl_atr5"] == 2.5
-    assert bot.PAIR_CFG["BTCUSDm"]["tp_atr5"] == 1.0
+    assert bot.PAIR_CFG["XAUUSDm"]["sl_atr5"] == 2.0
+    assert bot.PAIR_CFG["XAUUSDm"]["tp_atr5"] == 0.75
+    assert bot.PAIR_CFG["BTCUSDm"]["sl_atr5"] == 1.75
+    assert bot.PAIR_CFG["BTCUSDm"]["tp_atr5"] == 0.75

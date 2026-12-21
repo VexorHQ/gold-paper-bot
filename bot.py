@@ -41,8 +41,8 @@ PAIR_CFG = {
     "XAUUSDm": {"contract": 100.0, "state": "state.json",
                 "market": "market.json", "spread": 0.30, "label": "EMAS",
                 # Gold winrate-75 levels unchanged (18 Dec 2026).
-                "sl_atr5": 3.0, "tp_atr5": 1.0,
-                "be_trig_atr5": 0.2, "lock_atr5": 0.1},
+                "sl_atr5": 2.0, "tp_atr5": 0.75,
+                "be_trig_atr5": 0.15, "lock_atr5": 0.08},
     "BTCUSDm": {"contract": 1.0, "state": "state_btc.json",
                 "market": "market_btc.json", "spread": 6.4, "label": "BITCOIN",
                 # BTC candidate applied 19 Dec 2026 on Junes ACC
@@ -51,8 +51,8 @@ PAIR_CFG = {
                 # Applies to NEW BTC entries only; open position keeps
                 # its stored SL/TP/lock. Observe 100 opens / max 25
                 # losses on MT5 before calling it proven.
-                "sl_atr5": 2.5, "tp_atr5": 1.0,
-                "be_trig_atr5": 0.5, "lock_atr5": 0.25},
+                "sl_atr5": 1.75, "tp_atr5": 0.75,
+                "be_trig_atr5": 0.35, "lock_atr5": 0.15},
 }
 CFG = PAIR_CFG.get(SYMBOL, PAIR_CFG["XAUUSDm"])
 CONTRACT = CFG["contract"]
@@ -73,7 +73,7 @@ PROFIT_CAP_PCT = None     # no 20-50% (or any %) profit cap / profit halt
 SL_COOLDOWN_SEC = 0  # always-open: no waiting after SL
 TIME_EXIT_SEC = 10*60*60  # winrate-75 config: 10h time-exit (backtest TE600m)
 # Winrate-75 distances in ATR(5m) units, per pair (see PAIR_CFG):
-# gold SL3/TP1/trig0.2/lock0.1; BTC SL2.5/TP1/trig0.5/lock0.25 (tightened 21 Dec 2026, Junes order; new entries only)
+# gold SL2/TP0.75/trig0.15/lock0.08; BTC SL1.75/TP0.75/trig0.35/lock0.15 (tightened again 21 Dec 2026 23:39 WIB, Junes: avoid long floating; new entries only, open position keeps stored levels)
 W75_SL_ATR5 = CFG["sl_atr5"]
 W75_TP_ATR5 = CFG["tp_atr5"]
 W75_BE_TRIG_ATR5 = CFG["be_trig_atr5"]  # favorable move arming profit lock
@@ -82,17 +82,17 @@ RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
 # Layering (Junes 21 Dec 2026): max ONE add-on leg, half the base lot,
 # only for positions floating >=10 minutes (avoid stuck waiting).
 # Two paths, both need margin + not near TP: (a) profit path —
-# profit lock armed + favourable move >=0.75 ATR5 + vote >=4 same
+# profit lock armed + favourable move >=0.4 ATR5 + vote >=4 same
 # direction + M5 trend aligned, layer SL = base lock price;
 # (b) stuck path — age >=10m even if lock not armed / move adverse
 # / trend against (that is exactly the stuck case), layer SL =
 # base SL (same stop level, bounded risk), TP = base TP.
 LAYER_MAX = 1
-LAYER_MOVE_ATR5 = 0.75
+LAYER_MOVE_ATR5 = 0.4  # scaled with TP0.75 (0.75 would equal TP)
 LAYER_VOTE_MIN = 4
 LAYER_LOT_FRAC = 0.5
 LAYER_MIN_AGE_SEC = 600
-LAYER_TP_REMAIN_ATR5 = 0.5
+LAYER_TP_REMAIN_ATR5 = 0.25  # scaled with TP0.75
 LAYER_SL_MIN_DIST_ATR5 = 0.25
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 
