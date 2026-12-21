@@ -1058,10 +1058,16 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                 # Broker can drop SL/TP from a market order: verify the
                 # leg on the book actually carries them, fix at once.
                 q = opened[0]
-                if abs((q.sl or 0) - round(leg["sl"], 2)) > 0.005 or abs((q.tp or 0) - round(leg["tp"], 2)) > 0.005:
+                # Armed lock mirrored late: clamp to a real profit
+                # beyond the MT5 fill, same as the sync path —
+                # raw paper lock can sit below the fill and close
+                # a profit as a loss.
+                want_sl = mt5_lock_sl(leg, getattr(q, "price_open", 0),
+                                      (tick or {}).get("spread", 0.2))
+                if abs((q.sl or 0) - want_sl) > 0.005 or abs((q.tp or 0) - round(leg["tp"], 2)) > 0.005:
                     try:
                         mres = c.modify_sl_tp(symbol, q.ticket,
-                                              sl=round(leg["sl"], 2),
+                                              sl=want_sl,
                                               tp=round(leg["tp"], 2))
                         events.append(f"SL/TP dipasang sesudah open {lt}: {mres}")
                     except Exception as e:

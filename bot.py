@@ -480,6 +480,32 @@ def arm_profit_lock(pos, hi, lo, armed_ts=None):
         return True
     return False
 
+def exit_bar_range(d, op, hi, lo):
+    """Bar OHLC are MT5 BID prices. MT5 triggers long exits on bid
+    but short exits on ask (= bid + spread). Replaying a short on
+    raw bid hi/lo fired paper TP one spread EARLY (MT5 TP not yet
+    reached, leg left open / stale-closed at market) and paper SL
+    one spread LATE (MT5 SL closed the loss first) — verified
+    22 Dec 2026: 'yang rugi di-close, yang profit tidak'. Shift the
+    whole bar to ask for shorts so paper and MT5 exit together."""
+    if d > 0:
+        return op, hi, lo
+    return op + SPREAD, hi + SPREAD, lo + SPREAD
+
+def bar_exit_winner(d, opx, sl, tp, hit_sl, hit_tp):
+    """Both levels inside one bar: intrabar order is unknown, but
+    the level nearer the bar open was almost certainly touched
+    first. Old code always took SL, so a bar that reached TP then
+    reversed to the profit-lock booked the small lock/loss and
+    never the TP. Tie -> SL (conservative)."""
+    if hit_sl and hit_tp:
+        return "TP" if abs(tp - opx) < abs(sl - opx) else "SL"
+    if hit_sl:
+        return "SL"
+    if hit_tp:
+        return "TP"
+    return None
+
 def position_legs(pos):
     return [pos] + list(pos.get("layers") or []) if pos else []
 
@@ -888,6 +914,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         for pos in list(all_positions(st)):
             if bar_end > pos["opened"]:
               d = 1 if pos["side"] == "long" else -1
+              # Exit-side bar range: bid for long, ask for short.
+              opx, hix, lox = exit_bar_range(d, op, hi, lo)
               # Layer legs exit on their OWN SL/TP first (base may
               # stay open). Only bars starting at/after the leg
               # opened: an earlier bar's hi/lo predates the leg and
@@ -896,14 +924,18 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
               for leg in list(pos.get("layers") or []):
                   if t < float(leg.get("opened") or 0):
                       continue
-                  if (lo <= leg["sl"] if d > 0 else hi >= leg["sl"]):
-                      fill = (min(op, leg["sl"]) if d > 0
-                              else max(op, leg["sl"]))
+                  l_hit_sl = lox <= leg["sl"] if d > 0 else hix >= leg["sl"]
+                  l_hit_tp = hix >= leg["tp"] if d > 0 else lox <= leg["tp"]
+                  l_win = bar_exit_winner(d, opx, leg["sl"], leg["tp"],
+                                          l_hit_sl, l_hit_tp)
+                  if l_win == "SL":
+                      fill = (min(opx, leg["sl"]) if d > 0
+                              else max(opx, leg["sl"]))
                       close_layer_leg(st, events, pos, leg, fill,
                                       "SL", bar_end)
-                  elif (hi >= leg["tp"] if d > 0 else lo <= leg["tp"]):
-                      fill = (max(op, leg["tp"]) if d > 0
-                              else min(op, leg["tp"]))
+                  elif l_win == "TP":
+                      fill = (max(opx, leg["tp"]) if d > 0
+                              else min(opx, leg["tp"]))
                       close_layer_leg(st, events, pos, leg, fill,
                                       "TP", bar_end)
               # A profit lock armed mid-bar (live tick) only governs price
@@ -913,19 +945,21 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
               lock_predates_bar = (not pos.get("be")
                                    or pos.get("be_armed_ts") is not None
                                    and t >= pos["be_armed_ts"])
-              hit_sl = lock_predates_bar and (lo <= pos["sl"] if d > 0
-                                              else hi >= pos["sl"])
-              hit_tp = hi >= pos["tp"] if d > 0 else lo <= pos["tp"]
-              if hit_sl:
+              hit_sl = lock_predates_bar and (lox <= pos["sl"] if d > 0
+                                              else hix >= pos["sl"])
+              hit_tp = hix >= pos["tp"] if d > 0 else lox <= pos["tp"]
+              win = bar_exit_winner(d, opx, pos["sl"], pos["tp"],
+                                    hit_sl, hit_tp)
+              if win == "SL":
                   # Gap through SL fills at the bar open, not at SL price.
-                  fill = min(op, pos["sl"]) if d > 0 else max(op, pos["sl"])
+                  fill = min(opx, pos["sl"]) if d > 0 else max(opx, pos["sl"])
                   close_position(st, events, fill, "SL", bar_end, pos)
-              elif hit_tp:
-                  fill = max(op, pos["tp"]) if d > 0 else min(op, pos["tp"])
+              elif win == "TP":
+                  fill = max(opx, pos["tp"]) if d > 0 else min(opx, pos["tp"])
                   close_position(st, events, fill, "TP", bar_end, pos)
               elif bar_end - pos["opened"] >= pos.get("time_exit_sec", 60*60):
                   close_position(st, events, cl, "time", bar_end, pos)
-              if any(p is pos for p in all_positions(st)) and arm_profit_lock(pos, hi, lo, armed_ts=bar_end):
+              if any(p is pos for p in all_positions(st)) and arm_profit_lock(pos, hix, lox, armed_ts=bar_end):
                   events.append(f"profit lock armed, sl->{pos['sl']:.2f}")
         # --- entry signal on this bar ---
         if i < 4 or bar_end < now_ts - 12 * 60:
