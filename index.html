@@ -1,6 +1,6 @@
 <!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b0e13">
+<meta name="theme-color" content="#0B0D10">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -25,7 +25,7 @@ aside{width:240px;flex:none;background:rgba(9,12,19,.62);backdrop-filter:blur(24
 .nav svg{width:18px;height:18px;stroke:var(--gold);fill:none;stroke-width:2;flex:none;transition:transform .3s var(--ease)}
 .nav a.on svg{transform:scale(1.12)}
 main{flex:1;min-width:0;width:100%;max-width:1040px;margin:0 auto;padding:calc(14px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(108px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))}
-.top{position:sticky;top:0;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 2px;background:linear-gradient(180deg,rgba(6,8,13,.94),rgba(6,8,13,.55) 80%,transparent);backdrop-filter:blur(18px)}
+.top{position:sticky;top:env(safe-area-inset-top);z-index:20;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 2px;background:linear-gradient(180deg,rgba(6,8,13,.94),rgba(6,8,13,.55) 80%,transparent);backdrop-filter:blur(18px)}
 .top>*{min-width:0}
 h1{font-size:20px;margin:0;letter-spacing:-.03em;white-space:nowrap}
 .badge{background:rgba(238,194,90,.14);color:var(--gold);border:1px solid rgba(238,194,90,.38);font-weight:800;font-size:9px;padding:4px 8px;border-radius:99px;vertical-align:3px;letter-spacing:.08em}
@@ -455,6 +455,8 @@ body[data-dir="l"] .page.active{animation:pageSlideL .38s cubic-bezier(.22,1,.36
 [data-page="indikator"].active .check li{animation:rowSlide .42s cubic-bezier(.22,1,.36,1) backwards}
 @media(max-width:760px){.score-pl{font-size:30px}.ind-score{font-size:46px}.ind-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.hero .sym,.hero .price{position:relative;z-index:5}.hero .orb{opacity:.82}
+@media(max-width:760px){.hero .orb{right:6px;top:2px;width:74px;height:74px}.hero .ring{right:-8px;top:0;width:104px;height:104px}.hero .ring.r2{right:2px;top:-6px;width:88px;height:88px}.hero .scene3d{overflow:hidden}}
 </style></head><body><div class="layout">
 <aside><div class="logo">Gold <span>Scalper</span></div>
 <nav class="nav">
@@ -487,7 +489,7 @@ body[data-dir="l"] .page.active{animation:pageSlideL .38s cubic-bezier(.22,1,.36
 <button class="btn start lot-preset" data-lot="0.25" type="button" style="flex:0 1 46px;min-height:48px;padding:0 4px">0,25</button>
 <button class="btn start lot-preset" data-lot="0.50" type="button" style="flex:0 1 46px;min-height:48px;padding:0 4px">0,50</button>
 <button class="btn start lot-preset" data-lot="1.00" type="button" style="flex:0 1 46px;min-height:48px;padding:0 4px">1,00</button>
-<input id="lot-input" type="number" inputmode="decimal" min="0.01" max="1.00" step="0.01" value="0.01" aria-label="Lot" style="flex:1;min-width:96px;min-height:48px;border-radius:12px;border:1px solid #2a3446;background:#0b0e13;color:#fff;font-size:17px;padding:0 12px">
+<input id="lot-input" type="number" inputmode="decimal" min="0.01" max="1.00" step="0.01" placeholder="0,10" aria-label="Lot" style="flex:1;min-width:96px;min-height:48px;border-radius:12px;border:1px solid #2a3446;background:#0b0e13;color:#fff;font-size:17px;padding:0 12px">
 <button class="btn stop" id="btn-lot" type="button" style="flex:1;min-width:120px;min-height:48px;background:#e8b93e;color:#14100a">SET LOT</button>
 </div><div class="sub" id="lot-status" role="status" style="margin-top:8px">Lot aktif memuat…</div></div>
 <div class="sub" id="control-status" role="status">Kontrol bot memuat… STOP = tidak entry baru; posisi terbuka tetap dikelola SL/TP.</div>
@@ -504,15 +506,15 @@ body[data-dir="l"] .page.active{animation:pageSlideL .38s cubic-bezier(.22,1,.36
 <button class="btn start pair-btn" data-pair="xau" type="button" style="flex:1;min-height:48px">EMAS · XAUUSD</button>
 <button class="btn start pair-btn" data-pair="btc" type="button" style="flex:1;min-height:48px">BTC · BTCUSD</button>
 <button class="btn start pair-btn" data-pair="both" type="button" style="flex:1;min-height:48px">KEDUANYA</button>
-</div><div class="sub" id="pair-status" role="status" style="margin-top:8px">Pair aktif: KEDUANYA (XAUUSDm + BTCUSDm)</div>
-<div id="view-row" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="sub" style="flex:none">Lihat indikator:</span><button class="btn start view-btn" data-view="xau" type="button" style="flex:1;min-height:40px">EMAS</button><button class="btn start view-btn" data-view="btc" type="button" style="flex:1;min-height:40px">BTC</button></div>
+</div><div class="sub" id="pair-status" role="status" style="margin-top:8px">Pair aktif: memuat dari bot…</div>
+<div id="view-row" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="sub" style="flex:none">Lihat indikator:</span><button class="btn start view-btn" data-view="xau" type="button" style="flex:1;min-height:44px">EMAS</button><button class="btn start view-btn" data-view="btc" type="button" style="flex:1;min-height:44px">BTC</button></div>
 <div class="sub" style="margin-top:6px">Tombol lihat hanya mengganti tampilan harga/indikator/checklist — tidak mengubah pair entry. Saat KEDUANYA, indikator BTC bisa dicek tanpa mematikan entry emas.</div></div>
 <div class="card hero" id="harga-card"><div class="scene3d" id="scene3d" aria-hidden="true"><canvas id="gold3d"></canvas><div class="orb"></div><div class="ring"></div><div class="ring r2"></div><div class="cube"><i></i><i></i><i></i><i></i><i></i><i></i></div><span class="particle p1"></span><span class="particle p2"></span><span class="particle p3"></span></div><div class="sym" id="hero-sym">XAUUSDm · EMAS · MT5 EXNESS</div>
 <div class="price" id="price">—</div><canvas id="spark" aria-hidden="true"></canvas>
 <div class="sub" id="updated">Harga XAUUSDm MT5 Exness menghubungkan…</div>
 <div class="chips"><span class="chip">Bid <b id="chip-bid">—</b></span><span class="chip">Ask <b id="chip-ask">—</b></span><span class="chip">Spread <b id="chip-spread">—</b></span><span class="chip">Vote <b id="chip-vote">—</b></span><span class="chip">Tren <b id="chip-trend">—</b></span></div>
-<div class="meter"><i id="vote-needle" style="left:50%"></i></div>
-<div class="meterlbl"><span>SELL kuat −16</span><span>netral</span><span>+16 BUY kuat</span></div></div>
+<div class="meter" role="progressbar" aria-label="Voting indikator" aria-valuemin="-16" aria-valuemax="16" aria-valuenow="0" id="vote-meter"><i id="vote-needle" style="left:50%"></i></div>
+<div class="meterlbl"><span id="vote-min">SELL kuat −16</span><span>netral</span><span id="vote-max">+16 BUY kuat</span></div></div>
 
 
 <div class="card" id="btc-card" style="margin:0 0 12px"><div class="k">BTCUSDm · BITCOIN · MT5 EXNESS</div>
@@ -530,15 +532,15 @@ body[data-dir="l"] .page.active{animation:pageSlideL .38s cubic-bezier(.22,1,.36
 <div><div class="k">Stop Loss</div><div class="v neg" id="pos-sl" style="font-size:16px">—</div></div>
 <div><div class="k">Take Profit</div><div class="v pos" id="pos-tp" style="font-size:16px">—</div></div>
 <div><div class="k">Lot / simbol</div><div class="v" id="pos-lot" style="font-size:16px">—</div></div>
-<div><div class="k">Profit posisi MT5</div><div class="v" id="pos-float" style="font-size:16px">—</div></div>
+<div><div class="k">Floating semua leg pair tampil</div><div class="v" id="pos-float" style="font-size:16px">—</div></div>
 <div><div class="k">Jarak ke SL / TP</div><div class="v" id="pos-dist" style="font-size:16px">—</div></div>
 <div style="grid-column:1/-1"><div class="k">Posisi harga di antara SL ↔ TP</div><div class="sltp"><b id="pos-entry-mark" style="left:50%;display:none" title="Harga entry (netral)"></b><i id="pos-progress" style="left:50%"></i></div><div class="meterlbl"><span>SL</span><span id="pos-progress-lbl">—</span><span>TP</span></div></div>
 <div><div class="k">Dibuka / durasi</div><div class="v" id="pos-opened" style="font-size:16px">—</div></div>
-<div style="grid-column:1/-1"><div class="k">Semua leg (dasar + layer) — SL/TP tiap leg</div><div id="pos-legs" style="margin-top:6px">—</div></div>
+<div style="grid-column:1/-1"><div class="k">Semua entry + layer — SL/TP tiap leg</div><div id="pos-legs" style="margin-top:6px">—</div></div>
 </div></div>
 </div>
 
-<p class="warn">DEMO EXNESS MT5, bukan uang nyata dan bukan bukti profit. Semua angka akun, harga bid/ask, posisi, dan riwayat deal di halaman ini dibaca langsung dari akun MT5 Exness — tidak dihitung ulang dari paper. Modal bot mengikuti saldo demo MT5 terbaru; atas perintah Junes batas risk diabaikan untuk demo — entry diizinkan sesuai lot yang diatur di web. Tujuan: profit sebanyak-banyaknya, tanpa cap/halt 20–50%. Mode agresif demo atas perintah Junes: bebas buka posisi, posisi dibuka saat START searah voting semua indikator (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI, Williams %R, ROC, Ichimoku, Donchian, VWAP, SAR, ATR, tren M5), arah dianalisis dulu dari voting indikator, lalu posisi langsung dibuka setiap kali flat selama START. Anti-chase dicabut; tanpa gate vote minimum, RSI, sesi, cooldown, kuota entry, atau halt entry. Mode WINRATE-75 atas perintah Junes: emas SL 5×ATR5, TP 1,5×ATR5, kunci profit +0,1×ATR5 setelah gerak searah 0,2×ATR5; BTC kandidat SL 4×ATR5, TP 1,5×ATR5, kunci profit +0,25×ATR5 setelah gerak searah 0,5×ATR5 (entry BTC baru saja). Time-exit 10 jam, tanpa martingale/grid. PERINGATAN RISIKO EKOR: winrate tinggi dibeli dengan SL lebar — satu SL penuh lot 0,05 sekitar Rp1,4jt menghapus ±20 kemenangan kecil dan bisa margin call bila ATR melonjak; ini demo, jangan uang nyata. Jangan uang nyata sebelum backtest real-tick + hasil demo cukup.</p>
+<p class="warn">DEMO EXNESS MT5, bukan uang nyata dan bukan bukti profit. Angka akun, harga, posisi, dan riwayat dibaca dari MT5 Exness. Mode agresif demo atas perintah Junes: entry searah voting indikator saat START/flat, tiap posisi floating ≥10 menit membuka entry baru mandiri tanpa menutup posisi lama, hit TP/SL membuka entry pengganti, layer terbatas maks <span id="warn-layer-max">2</span> per posisi. Level entry baru pair tampil: <span id="warn-levels">memuat…</span>. Time-exit 10 jam. TP/SL ketat = cepat keluar tapi mudah kena noise/spread; posisi paralel/layer menambah eksposur dan margin. Ini demo — jangan uang nyata sebelum hasil demo cukup.</p>
 </section>
 
 <section class="page" data-page="statistik" aria-label="Statistik">
@@ -663,7 +665,7 @@ body[data-dir="l"] .page.active{animation:pageSlideL .38s cubic-bezier(.22,1,.36
 <div class="filters" id="hist-filters">
 <button type="button" data-f="all" class="on">Semua</button><button type="button" data-f="win">Win</button><button type="button" data-f="loss">Loss</button><button type="button" data-f="BUY">BUY</button><button type="button" data-f="SELL">SELL</button>
 </div>
-<div class="hist-total"><span class="k">Total posisi tampil</span><span class="v" id="hist-total">—</span></div>
+<div class="hist-total"><span class="k">Total P/L tampil</span><span class="v" id="hist-total">—</span></div>
 <div id="trades" class="sub" style="margin-top:4px">Belum ada trade.</div>
 <div class="hist-pager">
 <button class="btn" id="hist-prev" type="button">← Lebih baru</button>
@@ -681,7 +683,8 @@ body[data-dir="l"] .page.active{animation:pageSlideL .38s cubic-bezier(.22,1,.36
 </nav>
 <script>
 const $=id=>document.getElementById(id);
-const fmt=(n,d=2)=>n==null||!isFinite(Number(n))?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const fmt=(n,d=2)=>n==null||n===''||!isFinite(Number(n))?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const num=v=>v==null||v===''||!isFinite(Number(v))?null:Number(v);
 let pairSel='both';try{pairSel=localStorage.getItem('gs_pair')||'both'}catch(e){} try{const qp=new URLSearchParams(location.search).get('pair');if(['xau','btc','both'].includes(qp))pairSel=qp;}catch(e){} if(!['xau','btc','both'].includes(pairSel))pairSel='both';
 let btcBid=null,btcAsk=null,lastStateBtc=null,tickDelta={XAUUSDm:0,BTCUSDm:0};
 let viewSel='xau';try{viewSel=localStorage.getItem('gs_view')||'xau'}catch(e){} if(!['xau','btc'].includes(viewSel))viewSel='xau';
@@ -703,7 +706,7 @@ function snapAgeSec(sn){if(!sn)return null;if(sn.data_age_sec!=null)return sn.da
 function snapStale(sn){if(!sn)return false;if(typeof sn.market_fresh==='boolean')return!sn.market_fresh;const a=snapAgeSec(sn);return a!=null&&a>=300;}
 function drawSpark(){const c=$('spark');if(!c||tickHist.length<2)return;const dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;if(!w)return;c.width=w*dpr;c.height=h*dpr;const x=c.getContext('2d');x.scale(dpr,dpr);const lo=Math.min(...tickHist),hi=Math.max(...tickHist),rg=(hi-lo)||1;const up=tickHist[tickHist.length-1]>=tickHist[0];x.beginPath();tickHist.forEach((v,i)=>{const px=i/(tickHist.length-1)*w,py=h-4-((v-lo)/rg)*(h-10);i?x.lineTo(px,py):x.moveTo(px,py)});x.strokeStyle=up?'#32d583':'#ff5c5c';x.lineWidth=2;x.lineJoin='round';x.stroke();x.lineTo(w,h);x.lineTo(0,h);x.closePath();x.fillStyle=up?'rgba(50,213,131,.12)':'rgba(255,92,92,.12)';x.fill();}
 function histTime(t){return t?new Date(t*1000).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Jakarta'}):'—';}
-const fmtRp=n=>n==null||!isFinite(Number(n))?'—':Number(n).toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2});
+const fmtRp=n=>n==null||n===''||!isFinite(Number(n))?'—':Number(n).toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2});
 function histFiltered(){return histDeals.filter(d=>{const net=d.net_profit??d.profit??0;const type=d.type||(d.action==='BUY'?'SELL':'BUY');const pairOk=histPairFilter==='all'||d.symbol===histPairFilter;return pairOk&&(histFilter==='all'||(histFilter==='win'&&net>0)||(histFilter==='loss'&&net<0)||histFilter===type);});}
 function renderHistory(){const shown=histFiltered();const total=shown.length,pages=Math.max(1,Math.ceil(total/HIST_PER));histPage=Math.min(Math.max(0,histPage),pages-1);const rows=shown.slice(histPage*HIST_PER,histPage*HIST_PER+HIST_PER);$('hist-page').textContent=total?('Halaman '+(histPage+1)+'/'+pages+' · '+total+' posisi'):'—';
  const hn=$('hist-note');if(hn){const hs=lastHistStats;let note='';
@@ -711,11 +714,11 @@ function renderHistory(){const shown=histFiltered();const total=shown.length,pag
    note='Menampilkan '+histDeals.filter(d=>d.symbol===histPairFilter).length+' posisi closed terakhir dari total '+hs.by_symbol[histPairFilter].count+' '+histPairFilter+' — statistik dihitung dari semua '+hs.by_symbol[histPairFilter].count+', filter/total tampil hanya dari yang dimuat.';
   else if(hs&&hs.count!=null&&hs.count>histDeals.length)
    note='Menampilkan '+histDeals.length+' posisi closed terakhir dari total '+hs.count+' (maks 100 per pair) — statistik dihitung dari semua '+hs.count+', filter/total tampil hanya dari yang dimuat.';
-  hn.textContent=note;}$('hist-prev').disabled=histPage<=0;$('hist-next').disabled=histPage>=pages-1;const netAll=shown.reduce((a,d)=>a+(d.net_profit??d.profit??0),0);const ht=$('hist-total');if(ht){ht.textContent=total?signedRp(netAll):'—';ht.className='v '+(netAll>=0?'pos':'neg');}if(!total){$('trades').textContent=histDeals.length?'Tidak ada posisi yang cocok dengan filter ini.':'Belum ada posisi closed di MT5.';return;}$('trades').innerHTML='<div class="ledger">'+rows.map((d,i)=>{const type=d.type||(d.action==='BUY'?'SELL':'BUY');const net=d.net_profit??d.profit;const btc=d.symbol==='BTCUSDm';return '<div class="lrow" style="animation-delay:'+(i*0.045)+'s"><div class="lbadge'+(btc?' btc':'')+'">'+(btc?'BTC':'EMAS')+'</div><div class="lmain"><div class="v"><span class="'+(type==='BUY'?'pos':'neg')+'">'+esc(type)+'</span> '+fmt(d.volume,2)+' lot · '+fmt(d.open_price,btc?2:3)+' → '+fmt(d.price,btc?2:3)+'</div><div class="sub">Tutup '+histTime(d.time)+' · buka '+histTime(d.open_time)+'</div><div class="sub">SL '+fmt(d.sl,2)+' · TP '+fmt(d.tp,2)+' · #'+esc(d.position_id||d.deal)+(d.close_deals>1?' · ditutup '+d.close_deals+' tahap, digabung':'')+(d.partial?' · tutup sebagian':'')+'</div></div><div class="lpl '+(net>=0?'pos':'neg')+'">'+signedRp(net)+'<div class="sub">'+(net>0?'WIN':net<0?'LOSS':'IMPAS')+'</div></div></div>';}).join('')+'</div>';}
+  hn.textContent=note;}$('hist-prev').disabled=histPage<=0;$('hist-next').disabled=histPage>=pages-1;const netAll=shown.reduce((a,d)=>a+(d.net_profit??d.profit??0),0);const ht=$('hist-total');if(ht){ht.textContent=total?signedRp(netAll):'—';ht.className='v '+(netAll>=0?'pos':'neg');}if(!total){$('trades').textContent=histDeals.length?'Tidak ada posisi yang cocok dengan filter ini.':'Belum ada posisi closed di MT5.';return;}$('trades').innerHTML='<div class="ledger">'+rows.map((d,i)=>{const type=String(d.type||(d.action==='BUY'?'SELL':'BUY')).toUpperCase();const net=num(d.net_profit??d.profit);const btc=d.symbol==='BTCUSDm';const dec=btc?2:3;return '<div class="lrow" style="animation-delay:'+(i*0.045)+'s"><div class="lbadge'+(btc?' btc':'')+'">'+(btc?'BTC':'EMAS')+'</div><div class="lmain"><div class="v"><span class="'+(type==='BUY'?'pos':'neg')+'">'+esc(type)+'</span> '+fmt(d.volume,2)+' lot · '+fmt(d.open_price,btc?2:3)+' → '+fmt(d.price,btc?2:3)+'</div><div class="sub">Tutup '+histTime(d.time)+' · buka '+histTime(d.open_time)+'</div><div class="sub">SL '+(d.sl?fmt(d.sl,dec):'—')+' · TP '+(d.tp?fmt(d.tp,dec):'—')+' · #'+esc(d.position_id||d.deal)+(d.close_deals>1?' · ditutup '+d.close_deals+' tahap, digabung':'')+(d.partial?' · tutup sebagian':'')+'</div></div><div class="lpl '+(net==null?'':net>=0?'pos':'neg')+'">'+signedRp(net)+'<div class="sub">'+(net==null?'—':net>0?'WIN':net<0?'LOSS':'IMPAS')+'</div></div></div>';}).join('')+'</div>';}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB';renderStatus()},1000);
 
-function signedRp(n){return (n>=0?'+':'−')+'Rp'+fmtRp(Math.abs(n));}
+function signedRp(n){n=num(n);return n==null?'—':(n>=0?'+':'−')+'Rp'+fmtRp(Math.abs(n));}
 let accEqShown=null;
 function renderAccountLive(equity,profit,margin){
  if(equity==null||!isFinite(equity))return;
@@ -743,14 +746,14 @@ function renderAccount(x){
  renderAccountLive(x.equity,x.profit,x.margin);
  const vst=(viewSym()==='BTCUSDm'?lastStateBtc:lastState);
  if(!(x.ticks&&x.ticks[viewSym()])&&Date.now()-tickAt>5000&&vst&&vst.snapshot&&vst.snapshot.price){const sp=vst.snapshot.price,dec=viewSym()==='BTCUSDm'?2:3;lastBid=sp;lastAsk=sp;$('price').textContent=fmt(sp,dec);$('chip-bid').textContent=fmt(sp,dec);$('chip-ask').textContent='—';$('chip-spread').textContent='—';prevShownBid=sp;}
- const poss=x.positions_detail||[];
+ const poss=Array.isArray(x.positions_detail)?x.positions_detail.filter(pp=>pp&&typeof pp==='object'):[];
  if($('acc-poscount'))$('acc-poscount').textContent=poss.length?poss.length+' posisi terbuka di MT5 — floating persis akun demo':'Tidak ada posisi terbuka di MT5';
  if($('acc-positions'))$('acc-positions').innerHTML=poss.map(pp=>{
   const btc=pp.symbol==='BTCUSDm';
-  return '<div class="acc-pos"><div class="acc-pair'+(btc?' btc':'')+'">'+(btc?'BTC':'EMAS')+'</div>'
+  const isLayer=/-L\d+$/.test(pp.comment||'');return '<div class="acc-pos"><div class="acc-pair'+(btc?' btc':'')+'">'+(btc?'BTC':'EMAS')+'</div>'
   +'<div class="acc-pos-main"><div class="v"><span class="'+(pp.type==='BUY'?'pos':'neg')+'">'+esc(pp.type)+'</span> '+fmt(pp.volume,2)+' lot · '+esc(pp.symbol)+'</div>'
-  +'<div class="sub">@ '+fmt(pp.price_open,btc?2:3)+' · SL '+fmt(pp.sl,btc?2:3)+' · TP '+fmt(pp.tp,btc?2:3)+'</div></div>'
-  +'<div class="acc-pos-pl '+(pp.profit>=0?'pos':'neg')+'" data-ticket="'+esc(pp.ticket)+'" data-symbol="'+esc(pp.symbol)+'">'+signedRp(pp.profit)+'</div></div>';}).join('');
+  +'<div class="sub">'+(isLayer?'Layer · ':'Entry · ')+'@ '+fmt(pp.price_open,btc?2:3)+' · SL '+(pp.sl?fmt(pp.sl,btc?2:3):'— BELUM TERPASANG')+' · TP '+(pp.tp?fmt(pp.tp,btc?2:3):'— BELUM TERPASANG')+'</div></div>'
+  +'<div class="acc-pos-pl leg-float '+(pp.profit>=0?'pos':'neg')+'" data-ticket="'+esc(pp.ticket)+'" data-symbol="'+esc(pp.symbol)+'">'+signedRp(pp.profit)+'</div></div>';}).join('');
 }
 
 function renderStats(){
@@ -759,7 +762,7 @@ function renderStats(){
  for(const [key,symbol] of [['xau','XAUUSDm'],['btc','BTCUSDm']]){
   const ds=histDeals.filter(d=>d.symbol===symbol);
   const hs=lastHistStats&&lastHistStats.by_symbol?lastHistStats.by_symbol[symbol]:null;
-  if(!ds.length&&!hs)continue;
+  if(!ds.length&&!hs){for(const id of ['winrate','pf','total','count','avgwin','avgloss','bestworst','streak','buy','sell']){const el=$('st-'+key+'-'+id);if(el)el.textContent='—';}const wb0=$('st-'+key+'-wlbar');if(wb0)wb0.style.width='0%';continue;}
   const wins=ds.filter(d=>net(d)>0),losses=ds.filter(d=>net(d)<0);
   const gw=hs&&hs.gross_win!=null?hs.gross_win:wins.reduce((a,d)=>a+net(d),0);
   const gl=hs&&hs.gross_loss!=null?Math.abs(hs.gross_loss):Math.abs(losses.reduce((a,d)=>a+net(d),0));
@@ -771,17 +774,17 @@ function renderStats(){
   set('pf',gl?(gw/gl).toFixed(2):(gw>0?'∞':'—'));
   const tot=hs&&hs.total_profit!=null?hs.total_profit:ds.reduce((a,d)=>a+net(d),0);
   set('total',signedRp(tot),tot>=0?'pos':'neg');
-  set('count',allCount+' posisi');const wb=$('st-'+key+'-wlbar');if(wb)wb.style.width=(allCount?allWins/allCount*100:0)+'%';const wl=$('st-'+key+'-wlbl');if(wl)wl.textContent=allWins+' win';const ll=$('st-'+key+'-llbl');if(ll)ll.textContent=allLosses+' loss';
+  set('count',allCount+' posisi');const wb=$('st-'+key+'-wlbar');if(wb)wb.style.width=((allWins+allLosses)?allWins/(allWins+allLosses)*100:0)+'%';const wl=$('st-'+key+'-wlbl');if(wl)wl.textContent=allWins+' win';const ll=$('st-'+key+'-llbl');if(ll)ll.textContent=allLosses+' loss';
   set('avgwin',allWins?signedRp(gw/allWins):'—','pos');
   set('avgloss',allLosses?signedRp(-gl/allLosses):'—','neg');
   let best=hs&&hs.best!=null?hs.best:-Infinity,worst=hs&&hs.worst!=null?hs.worst:Infinity;
-  if(best===-Infinity||worst===Infinity){for(const d of ds){const n=net(d);if(n>best)best=n;if(n<worst)worst=n;}}
+  for(const d of ds){const n=net(d);if(best===-Infinity&&n>best)best=n;if(worst===Infinity&&n<worst)worst=n;}
   const bw=$('st-'+key+'-bestworst');
   if(bw)bw.innerHTML=(best===-Infinity?'—':'<span class="'+(best>=0?'pos':'neg')+'">'+signedRp(best)+'</span> / <span class="'+(worst>=0?'pos':'neg')+'">'+signedRp(worst)+'</span>');
   let streak=hs&&hs.streak_count!=null?hs.streak_count:0,first=hs&&hs.streak_type?hs.streak_type:null;
   if(!first&&ds.length){const fn=net(ds[0]);first=fn>0?'WIN':fn<0?'LOSS':'BE';streak=0;
    for(const d of ds){const n=net(d);if((n>0?'WIN':n<0?'LOSS':'BE')===first)streak++;else break;}}
-  set('streak',first?streak+'× '+first:'—',first==='WIN'?'pos':first==='LOSS'?'neg':'');
+  set('streak',first&&streak?streak+'× '+first:'—',first==='WIN'?'pos':first==='LOSS'?'neg':'');
   for(const side of ['BUY','SELL']){
    const v=hs&&hs['net_'+side.toLowerCase()]!=null?hs['net_'+side.toLowerCase()]:ds.filter(d=>typeOf(d)===side).reduce((a,d)=>a+net(d),0);
    set(side.toLowerCase(),signedRp(v),v>=0?'pos':'neg');
@@ -789,27 +792,31 @@ function renderStats(){
  }
 }
 function renderVotes(ind,sym,sn){
- if(!ind)return;
- if(ind.score!=null&&ind.total){
-  const pct=Math.max(-1,Math.min(1,ind.score/ind.total))*50+50;
+ ind=ind&&typeof ind==='object'?ind:{};
+ const score=num(ind.score),total=num(ind.total);
+ if(score!=null&&total){
+  const pct=Math.max(-1,Math.min(1,score/total))*50+50;
   $('vote-needle').style.left=pct+'%';
-  $('chip-vote').textContent=(ind.score>0?'+':'')+ind.score+'/'+ind.total;
-  const sc=$('ind-score');if(sc)sc.innerHTML=(ind.score>0?'+':'')+ind.score+'<small>/'+ind.total+'</small>';
+  const vm=$('vote-meter');if(vm){vm.setAttribute('aria-valuemin',-total);vm.setAttribute('aria-valuemax',total);vm.setAttribute('aria-valuenow',score);}
+  if($('vote-min'))$('vote-min').textContent='SELL kuat −'+total;
+  if($('vote-max'))$('vote-max').textContent='+'+total+' BUY kuat';
+  $('chip-vote').textContent=(score>0?'+':'')+score+'/'+total;
+  const sc=$('ind-score');if(sc){sc.textContent=(score>0?'+':'')+score;const sm=document.createElement('small');sm.textContent='/'+total;sc.appendChild(sm);}
   const nd=$('ind-needle');if(nd)nd.style.left=pct+'%';
-  const dir=$('ind-dir');if(dir){dir.textContent=ind.score>0?'CONDONG BUY':ind.score<0?'CONDONG SELL':'NETRAL';dir.className='ind-dir '+(ind.score>0?'buy':ind.score<0?'sell':'');}
- }
- if(sym&&$('ind-pair'))$('ind-pair').textContent='Voting 16 indikator · '+sym;
+  const dir=$('ind-dir');if(dir){dir.textContent=score>0?'CONDONG BUY':score<0?'CONDONG SELL':'NETRAL';dir.className='ind-dir '+(score>0?'buy':score<0?'sell':'');}
+ }else{$('chip-vote').textContent='—';const sc=$('ind-score');if(sc)sc.textContent='—';const dir=$('ind-dir');if(dir){dir.textContent='—';dir.className='ind-dir';}}
+ if(sym&&$('ind-pair'))$('ind-pair').textContent='Voting '+(total||'—')+' indikator · '+sym;
  if(sn){const setT=(id,v)=>{const el=$(id);if(el)el.textContent=(v==null||v==='')?'—':v;};
   setT('ind-trend',sn.trend?sn.trend.toUpperCase():null);setT('ind-rsi',sn.rsi);setT('ind-atr',sn.atr);
   setT('ind-macd',ind.macd_hist);setT('ind-stoch',ind.stochastic);setT('ind-adx',ind.adx);}
- if(ind.votes)$('votes').innerHTML=Object.entries(ind.votes).map(([k,v],i)=>'<div class="vote-row" style="animation-delay:'+(i*0.04)+'s"><span class="vn">'+esc(k)+'</span><span class="vote-tag '+(v>0?'y':v<0?'n':'z')+'">'+(v>0?'▲ BUY':v<0?'▼ SELL':'— NETRAL')+'</span></div>').join('');
+ if(ind.votes&&typeof ind.votes==='object')$('votes').innerHTML=Object.entries(ind.votes).map(([k,v],i)=>{v=num(v)||0;return '<div class="vote-row" style="animation-delay:'+(i*0.04)+'s"><span class="vn">'+esc(k)+'</span><span class="vote-tag '+(v>0?'y':v<0?'n':'z')+'">'+(v>0?'▲ BUY':v<0?'▼ SELL':'— NETRAL')+'</span></div>';}).join('');else $('votes').textContent='—';
 }
 function posDistances(cur,pos){
  // Signed remaining distance: negative = price already passed that level.
  if(!pos||cur==null)return['—','—'];
  const dSL=pos.sl?(pos.type==='BUY'?cur-pos.sl:pos.sl-cur):null;
  const dTP=pos.tp?(pos.type==='BUY'?pos.tp-cur:cur-pos.tp):null;
- return[dSL==null?'—':fmt(dSL,3),dTP==null?'—':fmt(dTP,3)];
+ const dec=pos.symbol==='BTCUSDm'?2:3;return[dSL==null?'—':fmt(dSL,dec),dTP==null?'—':fmt(dTP,dec)];
 }
 function renderPosProgress(cur,pos,profit){
  // Bar is always SL (left, 0%) -> TP (right, 100%), for BUY and SELL alike.
@@ -840,12 +847,13 @@ function renderPosProgress(cur,pos,profit){
   // Junes): a bare "ke TP · minus" read as if price were heading to TP
   // while the position was actually in floating loss (spread can keep
   // profit negative even after price moves a little toward TP).
-  const lbl=$('pos-progress-lbl');
-  if(profit!=null&&profit<0){
+  const lbl=$('pos-progress-lbl');const locked=(pos.type==='BUY'&&pos.sl>pos.price_open)||(pos.type==='SELL'&&pos.sl<pos.price_open);
+  if(locked&&profit!=null&&profit>=0){lbl.textContent='SL terkunci profit · '+pctText+' dari entry ke TP';lbl.className='pos';}
+  else if(profit!=null&&profit<0){
    lbl.textContent='Floating loss · '+pctText+' dari entry '+(move<0?'ke SL':'ke TP, belum impas');
    lbl.className='neg';
   }else if(profit!=null&&profit>0){
-   lbl.textContent='Floating profit · '+pctText+' dari entry ke TP';
+   lbl.textContent='Floating profit · '+pctText+' dari entry '+(move<0?'ke SL':'ke TP');
    lbl.className='pos';
   }else if(profit!=null){
    lbl.textContent='Floating impas · '+pctText+' dari entry';
@@ -875,12 +883,17 @@ function renderStatus(){
   $('q-age').textContent='State bot umur '+sec+' dtk'+(sec>180?' — BASI, cek bot':'');
   $('q-age').className='sub '+(sec>180?'bad':'');}
  if(lastEx&&lastEx.last_sync){const a=Math.max(0,Math.round((Date.now()-Date.parse(lastEx.last_sync))/1000));
-  $('ex-sync').textContent=new Date(lastEx.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+a+' dtk';}
+  $('ex-sync').textContent=new Date(lastEx.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+a+' dtk'+(a>30?' — BASI':'');
+  const pill=$('acc-pill');if(pill)pill.classList.toggle('on',!!lastEx.connected&&a<=30);
+  if($('acc-status'))$('acc-status').textContent=!lastEx.connected?'Tidak terhubung':a>30?'Terhubung · data basi '+a+' dtk':'Terhubung';}
+ const bt=tickState.BTCUSDm;
+ if(bt.at&&Date.now()-bt.at>5000&&btcBid!=null)$('btc-sub').textContent='Tick BTCUSDm terakhir '+ageText((Date.now()-bt.at)/1000)+' lalu — MENYAMBUNG ULANG, harga di atas bukan live';
+ const po=$('pos-opened');if(po&&po.dataset.opened){const op=+po.dataset.opened;po.textContent=new Date(op*1000).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+ageText(Date.now()/1000-op);}
 }
-function posDelta(t,sym){const x=lastEx;if(!x||!x.fx_usdidr_mt5)return 0;
+function posDelta(t,sym){const x=lastEx;if(!x||!num(x.fx_usdidr_mt5))return 0;
  return ((x.positions_detail)||[]).filter(pp=>pp.symbol===sym)
-  .reduce((sum,pp)=>sum+(pp.type==='BUY'?1:-1)*(((pp.type==='BUY'?t.bid:t.ask))-pp.price_current)*pp.volume*(pp.contract_size||contractOf(sym))*x.fx_usdidr_mt5,0);}
-function liveProfit(pp,t){const x=lastEx;if(!x||!x.fx_usdidr_mt5)return pp.profit;
+  .reduce((sum,pp)=>{const pc=num(pp.price_current),vol=num(pp.volume);if(pc==null||vol==null)return sum;return sum+(pp.type==='BUY'?1:-1)*(((pp.type==='BUY'?t.bid:t.ask))-pc)*vol*(num(pp.contract_size)||contractOf(sym))*x.fx_usdidr_mt5;},0);}
+function liveProfit(pp,t){const x=lastEx;if(!x||!num(x.fx_usdidr_mt5)||num(pp.price_current)==null||num(pp.volume)==null)return num(pp.profit)||0;
  const cur=pp.type==='BUY'?t.bid:t.ask;
  return pp.profit+(pp.type==='BUY'?1:-1)*(cur-pp.price_current)*pp.volume*(pp.contract_size||contractOf(pp.symbol))*x.fx_usdidr_mt5;}
 function updateAccountLiveFromTicks(){
@@ -902,27 +915,38 @@ function updatePositionCards(t){
  const x=lastEx,poss=(x&&x.positions_detail)||[];
  for(const pp of poss){if(pp.symbol!==t.symbol)continue;
   const pr=liveProfit(pp,t);
-  document.querySelectorAll('.acc-pos-pl').forEach(el=>{
-   if(String(el.dataset.ticket)===String(pp.ticket)){el.textContent=signedRp(pr);el.className='acc-pos-pl '+(pr>=0?'pos':'neg');}});
-  if(pp.symbol==='BTCUSDm')$('btc-pos').innerHTML='Posisi BTC: <b class="'+(pp.type==='BUY'?'pos':'neg')+'">'+esc(pp.type)+'</b> '+fmt(pp.volume,2)+' lot @ '+fmt(pp.price_open,2)+' · SL '+fmt(pp.sl,2)+' · TP '+fmt(pp.tp,2)+' · floating <b class="'+(pr>=0?'pos':'neg')+'">'+signedRp(pr)+'</b>';
+  document.querySelectorAll('.leg-float').forEach(el=>{
+   if(String(el.dataset.ticket)===String(pp.ticket)){el.textContent=signedRp(pr);el.className=el.className.replace(/\b(pos|neg)\b/g,'').trim()+' '+(pr>=0?'pos':'neg');}});
  }
+ if(t.symbol==='BTCUSDm')renderBtcPos();
  const pos=poss.find(pp=>pp.symbol===viewSym())||poss[0];
  if(pos&&pos.symbol===t.symbol){
   const dec=pos.symbol==='BTCUSDm'?2:3,cur=pos.type==='BUY'?t.bid:t.ask,pr=liveProfit(pos,t);
   $('pos-now').textContent=fmt(cur,dec);renderPosProgress(cur,pos,pr);
-  $('pos-float').textContent=(pr>=0?'+':'−')+'Rp'+fmtRp(Math.abs(pr));
-  $('pos-float').className='v '+(pr>=0?'pos':'neg');
+  const agg=poss.filter(pp=>pp.symbol===pos.symbol).reduce((a,pp)=>a+liveProfit(pp,t),0);
+  $('pos-float').textContent=signedRp(agg);
+  $('pos-float').className='v '+(agg>=0?'pos':'neg');
   const dd2=posDistances(cur,pos);$('pos-dist').textContent=dd2[0]+' / '+dd2[1];
  }
 }
+function renderBtcPos(){const x=lastEx,poss=((x&&x.positions_detail)||[]).filter(pp=>pp.symbol==='BTCUSDm');
+ if(!poss.length){$('btc-pos').textContent='Posisi BTC: tidak ada posisi terbuka';return;}
+ const t=tickState.BTCUSDm.last;const agg=poss.reduce((a,pp)=>a+(t?liveProfit(pp,t):(num(pp.profit)||0)),0);
+ $('btc-pos').innerHTML='Posisi BTC: '+poss.length+' leg ('+poss.map(pp=>esc(pp.type)+' '+fmt(pp.volume,2)+' @ '+fmt(pp.price_open,2)+' SL '+(pp.sl?fmt(pp.sl,2):'—')+' TP '+(pp.tp?fmt(pp.tp,2):'—')).join(' · ')+') · floating <b class="'+(agg>=0?'pos':'neg')+'">'+signedRp(agg)+'</b>';}
 function applyBtcTick(t){btcBid=t.bid;btcAsk=t.ask;
  $('btc-price').textContent=fmt(t.bid,2);$('btc-bid').textContent=fmt(t.bid,2);
  $('btc-ask').textContent=fmt(t.ask,2);$('btc-spread').textContent=fmt(t.ask-t.bid,2);
  $('btc-sub').textContent='Tick asli MT5 Exness BTCUSDm · stream langsung';}
 function applyTick(t,force){
- if(!t||t.bid==null||t.ask==null||!tickState[t.symbol])return;
+ if(!t||typeof t!=='object'||!tickState[t.symbol])return;
+ t={...t,bid:num(t.bid),ask:num(t.ask),seq:num(t.seq),recv_ms:num(t.recv_ms)};
+ if(t.bid==null||t.ask==null||t.bid<=0||t.ask<t.bid||t.ask-t.bid>t.bid*0.1)return;
  const ts=tickState[t.symbol];
- if(t.session&&t.session!==ts.session){ts.session=t.session;ts.seq=0;ts.recv=0;}
+ if(t.session&&ts.session&&t.session!==ts.session){
+  // Older retained session must not flip-flop over a newer one.
+  if(t.recv_ms&&ts.recv&&t.recv_ms<ts.recv)return;
+  ts.session=t.session;ts.seq=0;ts.recv=0;
+ }else if(t.session)ts.session=t.session;
  // Per-symbol ordering: a retained/old tick of THIS symbol never
  // overwrites a newer tick of the same symbol, whatever the other
  // pair did in between.
@@ -931,7 +955,7 @@ function applyTick(t,force){
  if(t.seq)ts.seq=Math.max(ts.seq,t.seq);
  if(t.recv_ms)ts.recv=Math.max(ts.recv,t.recv_ms);
  ts.last=t;
- if(!force){ts.at=t.recv_ms?Math.min(Date.now(),t.recv_ms):Date.now();ts.count++;}
+ if(!force){ts.at=t.recv_ms?Math.min(Date.now(),t.recv_ms):Date.now();ts.arrival=Date.now();ts.count++;}
  tickDelta[t.symbol]=posDelta(t,t.symbol);
  if(t.symbol==='BTCUSDm')applyBtcTick(t);
  updatePositionCards(t);
@@ -952,11 +976,14 @@ function renderSignal(s,sym){
  if(viewSym()!==sym)return;
  const sn=s.snapshot||{};const ind=sn.indicators||{};
  stateAt=sn.time?Date.parse(sn.time):0;
- $('q-bot').innerHTML=sn.paused?'<span class="bad">PAUSE</span>':'<span class="ok">Jalan · agresif demo</span>';
- $('q-halt').textContent=sym+' · Entry hari ini '+(sn.entries_today??s.entries_today)+' · tanpa kuota/halt (mode agresif demo)';
+ $('q-bot').innerHTML=sn.enabled===false?'<span class="neg">STOP</span>':sn.paused?'<span class="bad">PAUSE</span>':'<span class="ok">Jalan · agresif demo</span>';
+ if(sn.levels_atr5){const L=sn.levels_atr5;const wl=$('warn-levels');if(wl)wl.textContent=sym+' SL '+L.sl+'×ATR5, TP '+L.tp+'×ATR5, kunci +'+L.lock+'×ATR5 setelah gerak '+L.be_trig+'×ATR5';}
+ if(sn.layer_max!=null&&$('warn-layer-max'))$('warn-layer-max').textContent=sn.layer_max;
+ $('q-halt').textContent=sym+' · Entry hari ini '+(sn.entries_today??s.entries_today??'—')+' · '+(sn.next_entry_rule||'tanpa kuota/halt (mode agresif demo)');
  $('q-why').textContent=sn.main_reason||'Menunggu sinyal';
  if($('checklist-title'))$('checklist-title').textContent='Status sinyal — checklist entry · '+sym;
- if(sn.reasons)$('checklist').innerHTML=sn.reasons.map((r,i)=>'<li style="animation-delay:'+(i*0.05)+'s"><span class="dot '+(r.ok?'y':'n')+'">'+(r.ok?'✓':'!')+'</span><span class="'+(r.ok?'':'bad')+'">'+esc(r.label)+'</span></li>').join('');
+ if(Array.isArray(sn.reasons)&&sn.reasons.length)$('checklist').innerHTML=sn.reasons.map((r,i)=>'<li style="animation-delay:'+(i*0.05)+'s"><span class="dot '+(r.ok?'y':'n')+'">'+(r.ok?'✓':'!')+'</span><span class="'+(r.ok?'':'bad')+'">'+esc(r.label)+'</span></li>').join('');
+ if(!(Array.isArray(sn.reasons)&&sn.reasons.length))$('checklist').innerHTML='<li><span class="dot n">!</span><span class="bad">Checklist '+esc(sym)+' belum tersedia</span></li>';
  if(sn.price&&snapStale(sn)&&(!tickState[sym].at||Date.now()-tickState[sym].at>5000)){
   // Market closed: hero shows last snapshot price, labelled stale by
   // renderStatus — never a blank or the other pair's tick.
@@ -964,28 +991,30 @@ function renderSignal(s,sym){
   $('price').textContent=fmt(sn.price,dec);$('chip-bid').textContent=fmt(sn.price,dec);
   $('chip-ask').textContent='—';$('chip-spread').textContent='—';}
  if(lastEx)updateLotMarginNote(lastEx);
- if(sn.trend){$('chip-trend').textContent=sn.trend.toUpperCase();renderVotes(ind,sym,sn);
-  $('indicators').textContent=sym+' · Vote '+(ind.score!=null?(ind.score>0?'+':'')+ind.score+'/'+ind.total+' · ':'')+sn.trend.toUpperCase()+' · RSI '+(sn.rsi??'—')+' · ATR '+(sn.atr??'—')+(ind.macd_hist!=null?' · MACD '+ind.macd_hist+' · Stoch '+ind.stochastic+' · ADX '+ind.adx+' · EMA200 '+ind.ema200+' · VWAP '+ind.vwap:'')+(ind.bars_used?' · '+ind.bars_used+' bar MT5'+(ind.forming_bar?' + candle berjalan @ bid live':''):'')+(sn.source?' · '+sn.source:'')+(snapStale(sn)?' · DATA BASI — candle terakhir '+ageText(snapAgeSec(sn))+' lalu, indikator dari candle lama':'');}
+ $('chip-trend').textContent=sn.trend?String(sn.trend).toUpperCase():'—';renderVotes(ind,sym,sn);
+  const fd=(v,d=2)=>num(v)==null?'—':fmt(v,d);
+  $('indicators').textContent=sym+' · Vote '+(num(ind.score)!=null?(ind.score>0?'+':'')+ind.score+'/'+(ind.total??'—')+' · ':'')+(sn.trend?String(sn.trend).toUpperCase():'—')+' · RSI '+fd(sn.rsi,1)+' · ATR '+fd(sn.atr,3)+' · MACD '+fd(ind.macd_hist,3)+' · Stoch '+fd(ind.stochastic,1)+' · ADX '+fd(ind.adx,1)+' · EMA200 '+fd(ind.ema200,sym==='BTCUSDm'?2:3)+' · VWAP '+fd(ind.vwap,sym==='BTCUSDm'?2:3)+(ind.bars_used?' · '+ind.bars_used+' bar MT5'+(ind.forming_bar?' + candle berjalan @ bid live':''):'')+(sn.source?' · '+sn.source:'')+(snapStale(sn)?' · DATA BASI — candle terakhir '+ageText(snapAgeSec(sn))+' lalu, indikator dari candle lama':'');
  renderStatus();
 }
-function renderBtcState(s){if(!s)return;
+function renderBtcState(s){if(!s||typeof s!=='object')return;
  const tNew=s.snapshot&&s.snapshot.time?Date.parse(s.snapshot.time):0;
  if(tNew&&stateAtBySym.BTCUSDm&&tNew<stateAtBySym.BTCUSDm)return;
  if(tNew)stateAtBySym.BTCUSDm=tNew;
  lastStateBtc=s;const sn=s.snapshot||{};const ind=sn.indicators||{};
- if(ind.score!=null)$('btc-vote').textContent=(ind.score>0?'+':'')+ind.score+'/'+ind.total;
+ if(num(ind.score)!=null)$('btc-vote').textContent=(ind.score>0?'+':'')+ind.score+'/'+(ind.total??'—');
+ syncControlFromSnapshot(sn);
  if(sn.trend)$('btc-trend').textContent=sn.trend.toUpperCase();
- if(sn.price&&btcBid==null){$('btc-price').textContent=fmt(sn.price,2);$('btc-sub').textContent='Harga BTCUSDm MT5 · '+(sn.source||'')+(snapStale(sn)?' · DATA BASI '+ageText(snapAgeSec(sn)):'');}
+ if(sn.price&&(!tickState.BTCUSDm.at||Date.now()-tickState.BTCUSDm.at>5000)){$('btc-price').textContent=fmt(sn.price,2);$('btc-bid').textContent=fmt(sn.price,2);$('btc-sub').textContent='Harga BTCUSDm MT5 terakhir · '+(sn.source||'')+(snapStale(sn)?' · DATA BASI '+ageText(snapAgeSec(sn)):' · tick menyambung ulang');}
  renderSignal(s,'BTCUSDm');}
 function renderPair(){document.querySelectorAll('.pair-btn').forEach(b=>{
-  const on=b.dataset.pair===pairSel;b.classList.toggle('on',on);b.style.outline='';b.style.opacity=on?'1':'.75';});
+  const on=b.dataset.pair===pairSel;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);b.style.outline='';b.style.opacity=on?'1':'.75';});
  document.querySelectorAll('.view-btn').forEach(b=>{
-  const on=b.dataset.view===(viewSym()==='BTCUSDm'?'btc':'xau');b.classList.toggle('on',on);b.style.opacity=on?'1':'.75';
+  const on=b.dataset.view===(viewSym()==='BTCUSDm'?'btc':'xau');b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);b.style.opacity=on?'1':'.75';
   b.disabled=pairSel!=='both';});
- $('pair-status').textContent='Pair aktif: '+(pairSel==='xau'?'EMAS saja (XAUUSDm)':pairSel==='btc'?'BTC saja (BTCUSDm)':'KEDUANYA (XAUUSDm + BTCUSDm)')+' · tampilan: '+(viewSym()==='BTCUSDm'?'BTC':'EMAS');
+ $('pair-status').textContent=(pairConfirmed?'Pair aktif: ':'Pair pilihan lokal (menunggu konfirmasi bot): ')+(pairSel==='xau'?'EMAS saja (XAUUSDm)':pairSel==='btc'?'BTC saja (BTCUSDm)':'KEDUANYA (XAUUSDm + BTCUSDm)')+' · tampilan: '+(viewSym()==='BTCUSDm'?'BTC':'EMAS');
  $('hero-sym').textContent=viewSym()==='BTCUSDm'?'BTCUSDm · BITCOIN · MT5 EXNESS':'XAUUSDm · EMAS · MT5 EXNESS';
  $('harga-card').dataset.pair=viewSym()==='BTCUSDm'?'btc':'xau';
- $('btc-card').style.display=(pairSel==='xau'||viewSym()==='BTCUSDm')?'none':'';tickHist.length=0;var hc=$('harga-card');hc.classList.remove('handoff');void hc.offsetWidth;hc.classList.add('handoff');var sc=document.querySelector('.scene3d');if(sc){sc.classList.remove('flip');void sc.offsetWidth;sc.classList.add('flip');}}
+ $('btc-card').style.display=(pairSel==='xau'||viewSym()==='BTCUSDm')?'none':'';tickHist.length=0;const spk=$('spark');if(spk){const cx=spk.getContext('2d');cx&&cx.clearRect(0,0,spk.width,spk.height);}var hc=$('harga-card');hc.classList.remove('handoff');void hc.offsetWidth;hc.classList.add('handoff');var sc=document.querySelector('.scene3d');if(sc){sc.classList.remove('flip');void sc.offsetWidth;sc.classList.add('flip');}}
 function refreshView(){
  // Hero/checklist/indicators must show the VIEWED pair immediately,
  // from its own last tick/state — never the previous pair's numbers.
@@ -994,6 +1023,7 @@ function refreshView(){
  if(t){lastBid=t.bid;lastAsk=t.ask;const dec=viewSym()==='BTCUSDm'?2:3;
   $('price').textContent=fmt(t.bid,dec);$('chip-bid').textContent=fmt(t.bid,dec);
   $('chip-ask').textContent=fmt(t.ask,dec);$('chip-spread').textContent=fmt(t.ask-t.bid,dec);}
+ else{lastBid=null;lastAsk=null;prevShownBid=null;$('price').textContent='—';$('chip-bid').textContent='—';$('chip-ask').textContent='—';$('chip-spread').textContent='—';$('chip-vote').textContent='—';$('chip-trend').textContent='—';}
  if(lastEx)renderExness(lastEx,true);
  if(lastState)renderState(lastState);
  if(lastStateBtc)renderBtcState(lastStateBtc);
@@ -1004,34 +1034,66 @@ document.querySelectorAll('.view-btn').forEach(b=>b.addEventListener('click',()=
  if(pairSel!=='both')return; // view only; entry pair untouched
  viewSel=b.dataset.view;try{localStorage.setItem('gs_view',viewSel)}catch(e){}
  renderPair();refreshView();}));
+let pendingPair=null,pairConfirmed=false;
 document.querySelectorAll('.pair-btn').forEach(b=>b.addEventListener('click',async()=>{
- pairSel=b.dataset.pair;try{localStorage.setItem('gs_pair',pairSel)}catch(e){}
+ if(pendingPair)return;
+ const prev=pairSel,next=b.dataset.pair;
+ pairSel=next;pendingPair={pair:next,at:Date.now()};
+ document.querySelectorAll('.pair-btn').forEach(x=>x.disabled=true);
  if(pairSel==='xau'||pairSel==='btc')viewSel=pairSel;
  renderPair();refreshView();
+ $('pair-status').textContent+=' · mengirim ke bot…';
  const val=pairSel+':'+Math.floor(Date.now()/1000);
  const rs=await Promise.allSettled(MQTT_BROKERS.map(u=>mqttPublishTopic(u,PAIR_TOPIC,val)));
- $('pair-status').textContent+=' · '+(rs.some(r=>r.status==='fulfilled')?'terkirim ke bot':'gagal kirim, coba lagi');}));
-function renderState(s){try{const sn=s.snapshot||{};
- const tNew=sn.time?Date.parse(sn.time):0;
- if(tNew&&stateAtBySym.XAUUSDm&&tNew<stateAtBySym.XAUUSDm)return; // monotonic per symbol
- if(tNew)stateAtBySym.XAUUSDm=tNew;
- lastState=s;
+ document.querySelectorAll('.pair-btn').forEach(x=>x.disabled=false);
+ if(rs.some(r=>r.status==='fulfilled')){
+  try{localStorage.setItem('gs_pair',pairSel)}catch(e){}
+  $('pair-status').textContent+=' · terkirim, menunggu konfirmasi bot';
+  const tok=pendingPair;setTimeout(()=>{if(pendingPair===tok){pendingPair=null;$('pair-status').textContent+=' · konfirmasi belum tiba';}},90000);
+ }else{
+  pendingPair=null;pairSel=prev;if(pairSel==='xau'||pairSel==='btc')viewSel=pairSel;
+  renderPair();refreshView();
+  $('pair-status').textContent+=' · GAGAL kirim, pair dikembalikan — coba lagi';
+ }}));
+function syncControlFromSnapshot(sn){
+ if(!sn||typeof sn!=='object')return;
+ if(['xau','btc','both'].includes(sn.pair_selection)){
+  if(pendingPair&&sn.pair_selection===pendingPair.pair)pendingPair=null;
+  pairConfirmed=true;
+  if(!pendingPair&&sn.pair_selection!==pairSel){
+   pairSel=sn.pair_selection;try{localStorage.setItem('gs_pair',pairSel)}catch(e){}
+   if(pairSel==='xau'||pairSel==='btc')viewSel=pairSel;
+   renderPair();
+  }else renderPair();
+ }
  if(typeof sn.enabled==='boolean'){
   if(pendingControl&&sn.enabled===pendingControl.enabled)pendingControl=null;
-  if(!pendingControl){botEnabled=sn.enabled;renderControl();}
+  botEnabled=sn.enabled;renderControl();
  }
- if(sn.lot_setting!=null){
-  if(pendingLot&&Math.abs(Number(sn.lot_setting)-pendingLot.lot)<0.001)pendingLot=null;
-  if(!pendingLot&&document.activeElement!==$('lot-input')){$('lot-input').value=Number(sn.lot_setting).toFixed(2);$('lot-status').innerHTML='<span class="ok">● Lot aktif '+Number(sn.lot_setting).toFixed(2)+'</span> · dipakai entry berikutnya';}
+ if(num(sn.lot_setting)!=null){
+  const lot=Number(sn.lot_setting);
+  if(pendingLot&&Math.abs(lot-pendingLot.lot)<0.001)pendingLot=null;
+  if(!pendingLot&&document.activeElement!==$('lot-input')){$('lot-input').value=lot.toFixed(2);$('lot-status').innerHTML='<span class="ok">● Lot aktif '+lot.toFixed(2)+'</span> · dipakai entry berikutnya';}
  }
+}
+function renderState(s){try{if(!s||typeof s!=='object')return;const sn=s.snapshot&&typeof s.snapshot==='object'?s.snapshot:{};
+ const tNew=sn.time?Date.parse(sn.time):0;
+ if(tNew&&stateAtBySym.XAUUSDm&&tNew<stateAtBySym.XAUUSDm)return;
+ if(tNew)stateAtBySym.XAUUSDm=tNew;
+ lastState=s;
+ syncControlFromSnapshot(sn);
  renderSignal(s,'XAUUSDm');
 }catch(e){$('q-bot').innerHTML='<span class="bad">State gagal dimuat</span>'}}
 function updateLotMarginNote(x){const el=$('lot-margin-note');if(!el||!x||!x.fx_usdidr_mt5||!x.leverage)return;const sym=viewSym();const px=sym==='BTCUSDm'?(btcBid||(x.ticks&&x.ticks.BTCUSDm&&x.ticks.BTCUSDm.bid)||(lastStateBtc&&lastStateBtc.snapshot&&lastStateBtc.snapshot.price)):(lastBid||(x.tick&&x.tick.bid)||(lastState&&lastState.snapshot&&lastState.snapshot.price));if(!px)return;el.textContent='Margin '+sym+' ±Rp'+fmtRp(px*contractOf(sym)*0.01*x.fx_usdidr_mt5/x.leverage)+' per 0,01 lot (contract '+contractOf(sym)+', harga MT5 '+(snapStale(((sym==='BTCUSDm'?lastStateBtc:lastState)||{}).snapshot)?'terakhir sebelum tutup':'sekarang')+').';}
+let lastSyncMs=0;
 function renderExness(x,force){try{
- const seq=x.sync_seq||(x.last_sync?Date.parse(x.last_sync):0);
- const syncMs=x.last_sync?Date.parse(x.last_sync):0;
- if(!force&&seq&&seq<=lastSeq&&!(syncMs&&lastEx&&lastEx.last_sync&&syncMs>Date.parse(lastEx.last_sync)))return;
- if(seq)lastSeq=seq;
+ if(!x||typeof x!=='object'||Array.isArray(x))return;
+ const seq=num(x.sync_seq)||0;
+ const syncMs=x.last_sync?Date.parse(x.last_sync)||0:0;
+ // Monotonic (syncMs, seq): a restart with small seq but newer sync is
+ // accepted once, and an old retained payload can never roll back.
+ if(!force&&lastEx&&(syncMs<lastSyncMs||(syncMs===lastSyncMs&&seq&&seq<=lastSeq)))return;
+ if(syncMs>lastSyncMs){lastSyncMs=syncMs;lastSeq=seq;}else if(seq>lastSeq)lastSeq=seq;
  lastEx=x;
  tickDelta={XAUUSDm:0,BTCUSDm:0}; // deltas are vs THIS snapshot
  $('ex-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span> · '+esc(x.server)+' · '+esc(x.symbol):'<span class="bad">Tidak terhubung</span> · '+esc(x.server);
@@ -1048,12 +1110,11 @@ function renderExness(x,force){try{
   prevShownBid=vTick.bid;}
  const poss=x.positions_detail||[];
  const pos=poss.find(pp=>pp.symbol===viewSym())||poss[0];
- const bp=poss.find(pp=>pp.symbol==='BTCUSDm');
- $('btc-pos').innerHTML=bp?('Posisi BTC: <b class="'+(bp.type==='BUY'?'pos':'neg')+'">'+esc(bp.type)+'</b> '+fmt(bp.volume,2)+' lot @ '+fmt(bp.price_open,2)+' · SL '+fmt(bp.sl,2)+' · TP '+fmt(bp.tp,2)+' · floating <b class="'+(bp.profit>=0?'pos':'neg')+'">'+signedRp(bp.profit)+'</b>'):'Posisi BTC: tidak ada posisi terbuka';
+ renderBtcPos();
  if(x.ticks&&x.ticks.BTCUSDm&&btcBid==null)applyTick({...x.ticks.BTCUSDm,symbol:'BTCUSDm'},true);
  if(x.ticks&&x.ticks.XAUUSDm&&!tickState.XAUUSDm.last)applyTick({...x.ticks.XAUUSDm,symbol:'XAUUSDm'},true);
  if(pos){
-  $('q-pos').textContent=poss.map(pp=>pp.symbol+' '+pp.type+' '+fmt(pp.volume,2)+' @ '+fmt(pp.price_open,2)).join(' · ');
+  $('q-pos').textContent=poss.length+' leg: '+poss.map(pp=>pp.symbol+' '+pp.type+' '+fmt(pp.volume,2)+' @ '+fmt(pp.price_open,pp.symbol==='BTCUSDm'?2:3)).join(' · ');
   const pdec=pos.symbol==='BTCUSDm'?2:3;
   $('position').innerHTML='<span class="'+(pos.type==='BUY'?'pos':'neg')+'">'+esc(pos.type)+'</span> '+esc(pos.symbol)+' · #'+esc(pos.ticket)+(pos.symbol!==viewSym()?' · posisi pair lain (tampilan '+viewSym()+')':'');
   $('pos-entry').textContent=fmt(pos.price_open,pdec);
@@ -1061,31 +1122,39 @@ function renderExness(x,force){try{
   $('pos-sl').textContent=pos.sl?fmt(pos.sl,pdec):'—';
   $('pos-tp').textContent=pos.tp?fmt(pos.tp,pdec):'—';
   $('pos-lot').textContent=fmt(pos.volume,2)+' lot · '+pos.symbol;
-  $('pos-float').textContent=signedRp(pos.profit);
-  $('pos-float').className='v '+(pos.profit>=0?'pos':'neg');
+  const agg0=poss.filter(pp=>pp.symbol===pos.symbol).reduce((a,pp)=>a+(num(pp.profit)||0),0);
+  $('pos-float').textContent=signedRp(agg0);
+  $('pos-float').className='v '+(agg0>=0?'pos':'neg');
   const dd3=posDistances(pos.price_current,pos);$('pos-dist').textContent=dd3[0]+' / '+dd3[1];
-  const opened=pos.time_open?new Date(pos.time_open*1000):null;
-  $('pos-opened').textContent=opened?(opened.toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+ageText((Date.now()-opened)/1000)):'—';
+  $('pos-opened').dataset.opened=pos.time_open||'';
+  $('pos-opened').textContent=pos.time_open?(new Date(pos.time_open*1000).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+ageText(Date.now()/1000-pos.time_open)):'—';
   // Every entry (floating>=10m -> new entry once, old stays open;
   // thereafter new entry only after TP/SL hit) + legacy
   // layer with its own SL/TP; card above shows only the first.
-  $('pos-legs').innerHTML=poss.filter(pp=>pp.symbol===pos.symbol).map(pp=>{
+  $('pos-legs').innerHTML=poss.map(pp=>{
    const dec=pp.symbol==='BTCUSDm'?2:3;
    const isLayer=/-L\d+$/.test(pp.comment||'');
-   return '<div class="sub" style="padding:6px 0;border-top:1px solid rgba(255,255,255,.08)"><b>'+(isLayer?'Layer lama':'Entry')+'</b> <span class="'+(pp.type==='BUY'?'pos':'neg')+'">'+esc(pp.type)+'</span> '+fmt(pp.volume,2)+' lot @ '+fmt(pp.price_open,dec)
+   return '<div class="sub" style="padding:6px 0;border-top:1px solid rgba(255,255,255,.08)"><b>'+(isLayer?'Layer':'Entry')+'</b> '+esc(pp.symbol)+' <span class="'+(pp.type==='BUY'?'pos':'neg')+'">'+esc(pp.type)+'</span> '+fmt(pp.volume,2)+' lot @ '+fmt(pp.price_open,dec)
    +' · SL <b class="neg">'+(pp.sl?fmt(pp.sl,dec):'— BELUM TERPASANG')+'</b> · TP <b class="pos">'+(pp.tp?fmt(pp.tp,dec):'— BELUM TERPASANG')+'</b>'
-   +' · floating <b class="'+(pp.profit>=0?'pos':'neg')+'">'+signedRp(pp.profit)+'</b></div>';}).join('');
+   +' · floating <b class="leg-float '+(pp.profit>=0?'pos':'neg')+'" data-ticket="'+esc(pp.ticket)+'">'+signedRp(pp.profit)+'</b></div>';}).join('');
  }else{
   $('pos-legs').textContent='—';
   $('q-pos').textContent='Tidak ada posisi MT5';
   $('position').textContent='Tidak ada posisi terbuka di MT5';
-  ['pos-entry','pos-now','pos-sl','pos-tp','pos-lot','pos-float','pos-dist','pos-opened'].forEach(id=>$(id).textContent='—');
+  ['pos-entry','pos-now','pos-sl','pos-tp','pos-lot','pos-float','pos-dist','pos-opened'].forEach(id=>$(id).textContent='—');$('pos-opened').dataset.opened='';renderPosProgress(null,null);
  }
- const newDeals=(x.deals||[]).slice().sort((a,b)=>(b.time||0)-(a.time||0));
- lastHistStats=x.history_stats||null;
- const histKey=newDeals.map(d=>d.position_id+':'+d.time+':'+(d.net_profit??d.profit)).join('|')+'#'+(lastHistStats?lastHistStats.count+':'+lastHistStats.total_profit:'');
- if(histKey!==renderExness._histKey){renderExness._histKey=histKey;histDeals=newDeals;renderHistory();renderStats();}
- if(x.margin_level!=null&&x.positions>0){$('st-margin').textContent=fmt(x.margin_level,1)+'%';const mb=$('st-margin-bar');mb.querySelector('i').style.width=Math.min(100,x.margin_level/3)+'%';mb.className='acc-mbar'+(x.margin_level<150?' low':'');}
+ const newDeals=(Array.isArray(x.deals)?x.deals:[]).filter(d=>d&&typeof d==='object').slice().sort((a,b)=>(b.time||0)-(a.time||0));
+ lastHistStats=x.history_stats&&typeof x.history_stats==='object'?x.history_stats:null;
+ const histRaw=JSON.stringify(newDeals)+'|'+JSON.stringify(lastHistStats);
+ let hh=0;for(let i=0;i<histRaw.length;i++)hh=(hh*31+histRaw.charCodeAt(i))>>>0;
+ const histKey=histRaw.length+':'+hh;
+ if(histKey!==renderExness._histKey){
+  const topChanged=histDeals.length&&newDeals.length&&String(histDeals[0].position_id)!==String(newDeals[0].position_id);
+  renderExness._histKey=histKey;histDeals=newDeals;
+  if(topChanged&&histPage>0)histPage++;
+  renderHistory();renderStats();}
+ const mlv=num(x.margin)>0&&num(x.equity)!=null?x.equity/x.margin*100:num(x.margin_level);
+ if(mlv!=null&&poss.length){$('st-margin').textContent=fmt(mlv,1)+'%';const mb=$('st-margin-bar');mb.querySelector('i').style.width=Math.min(100,mlv/3)+'%';mb.className='acc-mbar'+(mlv<150?' low':'');}
  else{$('st-margin').textContent='—';const mb=$('st-margin-bar');mb.querySelector('i').style.width='0%';mb.className='acc-mbar';}
  updateLotMarginNote(x);
  if(x.equity!=null){const dd=(x.equity-5000000)/5000000*100;$('st-dd').textContent=(dd>=0?'+':'')+dd.toFixed(2)+'%';$('st-dd').className='v '+(dd>=0?'pos':'neg');}
@@ -1095,7 +1164,7 @@ function renderExness(x,force){try{
  for(const sym of ['XAUUSDm','BTCUSDm']){const lt=tickState[sym].last;
   if(lt&&tickState[sym].at&&syncMs&&tickState[sym].at>syncMs)applyTick(lt,true);}
  // Defensive: never show "closed" next to a failed close (old payloads).
- let evs=(x.events||[]).slice();
+ let evs=(Array.isArray(x.events)?x.events:[]).map(String);
  if(evs.some(e=>/stale close FAILED|STILL OPEN/i.test(e)))evs=evs.filter(e=>!/stale demo position\(s\) closed/i.test(e));
  $('ex-event').textContent=evs.join(' · ');
  renderStatus();
@@ -1118,37 +1187,50 @@ function mqttStr(str){const b=new TextEncoder().encode(str);return [b.length>>8,
 function mqttPublish(url,value){return mqttPublishTopic(url,MQTT_TOPIC,value)}
 function mqttPublishTopic(url,topic,value){return new Promise((resolve,reject)=>{
  const ws=new WebSocket(url,'mqtt');ws.binaryType='arraybuffer';
- const to=setTimeout(()=>{try{ws.close()}catch(e){}reject(new Error('timeout'))},8000);
+ let settled=false,sent=false;const pid=1+Math.floor(Math.random()*60000);
+ const done=(fn,v)=>{if(settled)return;settled=true;clearTimeout(to);try{ws.send(mqttPacket(0xE0,[]));ws.close()}catch(e){}fn(v);};
+ const to=setTimeout(()=>done(reject,new Error('timeout')),8000);
  ws.onopen=()=>{const cid='gs-'+Math.random().toString(36).slice(2,12);
   ws.send(mqttPacket(0x10,[...mqttStr('MQTT'),4,2,0,30,...mqttStr(cid)]))};
  ws.onmessage=ev=>{const d=new Uint8Array(ev.data);
-  if(d[0]>>4===2){ // CONNACK -> PUBLISH retained QoS0
-   ws.send(mqttPacket(0x31,[...mqttStr(topic),...new TextEncoder().encode(value)]));
-   setTimeout(()=>{clearTimeout(to);try{ws.send(mqttPacket(0xE0,[]));ws.close()}catch(e){}resolve(url)},400);}};
- ws.onerror=()=>{clearTimeout(to);reject(new Error('ws error'))};
+  if(d[0]>>4===2){ // CONNACK: refuse code must be 0
+   if(d.length<4||d[3]!==0){done(reject,new Error('connack refused'));return;}
+   if(sent)return;sent=true;
+   // QoS1 retained publish; resolve only on matching PUBACK.
+   ws.send(mqttPacket(0x33,[...mqttStr(topic),pid>>8,pid&255,...new TextEncoder().encode(value)]));
+  }else if(d[0]>>4===4){ // PUBACK
+   let i=1,rl=0,mult=1;while(i<d.length){rl+=(d[i]&0x7F)*mult;mult*=128;i++;if(!(d[i-1]&0x80))break;}
+   const body=d.slice(i);if(body.length>=2&&((body[0]<<8)|body[1])===pid)done(resolve,url);
+  }};
+ ws.onerror=()=>done(reject,new Error('ws error'));
+ ws.onclose=()=>{if(!settled)done(reject,new Error('ws closed'));};
 })}
 async function setBot(enabled){
  if(!enabled&&!confirm('STOP bot? Tidak ada entry baru. Posisi terbuka tetap dikelola SL/TP.'))return;
  const value=(enabled?'start':'stop')+':'+Math.floor(Date.now()/1000);
- pendingControl={enabled:enabled,at:Date.now()};renderControl('Mengirim perintah '+(enabled?'START':'STOP')+'…');
+ pendingControl={enabled:enabled,at:Date.now()};const tokC=pendingControl;renderControl('Mengirim perintah '+(enabled?'START':'STOP')+'…');
  const res=await Promise.allSettled(MQTT_BROKERS.map(u=>mqttPublish(u,value)));
  const ok=res.filter(r=>r.status==='fulfilled').length;
  if(ok){renderControl('Perintah '+(enabled?'START':'STOP')+' terkirim ('+ok+'/3 broker), menunggu konfirmasi bot maks ±1 menit. Tanpa token.');
-  setTimeout(()=>{if(pendingControl&&pendingControl.enabled===enabled){pendingControl=null;renderControl('Konfirmasi bot belum tiba — status di atas dari snapshot terakhir.');}},90000);}
+  setTimeout(()=>{if(pendingControl===tokC){pendingControl=null;renderControl('Konfirmasi bot belum tiba — status di atas dari snapshot terakhir.');}},90000);}
  else{pendingControl=null;renderControl('Gagal kirim langsung. Kirim "'+(enabled?'START BOT':'STOP BOT')+'" ke chat asisten.');}
 }
 const LOT_TOPIC='goldscalper/vexor/lot/9f3ka7x2q8';
 const PAIR_TOPIC='goldscalper/vexor/pair/9f3ka7x2q8';
+let lotSending=false;
 async function setLot(lot){
+ if(lotSending)return;
  const raw=Number(lot);lot=Math.round(raw*100)/100;
  if(!(raw>=0.01&&raw<=1.00)||Math.abs(raw-lot)>1e-9){$('lot-status').innerHTML='<span class="bad">Lot harus 0,01–1,00 kelipatan 0,01</span>';return;}
  $('lot-input').value=lot.toFixed(2);
+ lotSending=true;document.querySelectorAll('.lot-preset,#btn-lot').forEach(x=>x.disabled=true);
  $('lot-status').textContent='Mengirim lot '+lot.toFixed(2)+'…';
  const value=lot.toFixed(2)+':'+Math.floor(Date.now()/1000);
  const res=await Promise.allSettled(MQTT_BROKERS.map(u=>mqttPublishTopic(u,LOT_TOPIC,value)));
  const ok=res.filter(r=>r.status==='fulfilled').length;
- if(ok){pendingLot={lot:lot,at:Date.now()};$('lot-status').innerHTML='<span class="ok">● Lot '+lot.toFixed(2)+' terkirim</span> ('+ok+'/3 broker), menunggu konfirmasi bot…';
-  setTimeout(()=>{if(pendingLot&&pendingLot.lot===lot)pendingLot=null;},90000);}
+ lotSending=false;document.querySelectorAll('.lot-preset,#btn-lot').forEach(x=>x.disabled=false);
+ if(ok){pendingLot={lot:lot,at:Date.now()};const tokL=pendingLot;$('lot-status').innerHTML='<span class="ok">● Lot '+lot.toFixed(2)+' terkirim</span> ('+ok+'/3 broker), menunggu konfirmasi bot…';
+  setTimeout(()=>{if(pendingLot===tokL){pendingLot=null;$('lot-status').innerHTML='<span class="bad">Konfirmasi lot belum tiba — cek lot aktif di snapshot.</span>';}},90000);}
  else $('lot-status').innerHTML='<span class="bad">Gagal kirim lot, coba lagi.</span>';
 }
 document.querySelectorAll('.lot-preset').forEach(b=>b.onclick=()=>setLot(b.dataset.lot));
@@ -1165,57 +1247,99 @@ $('btn-stop').onclick=()=>setBot(false);
 const DASH_TOPIC='goldscalper/vexor/dashboard/9f3ka7x2q8';
 const TICK_TOPIC='goldscalper/vexor/tick/9f3ka7x2q8';
 const TICK_TOPICS=[TICK_TOPIC,TICK_TOPIC+'/xau',TICK_TOPIC+'/btc'];
-let mqttReconnectTimer=null;
-function mqttSubscribe(url){
- try{
-  const ws=new WebSocket(url,'mqtt');ws.binaryType='arraybuffer';
-  let buf=new Uint8Array(0),pingTimer=null;
-  const scheduleReconnect=()=>{if(pingTimer)clearInterval(pingTimer);if(mqttReconnectTimer)return;mqttReconnectTimer=setTimeout(()=>{mqttReconnectTimer=null;mqttSubscribe(url)},4000);};
-  ws.onopen=()=>{const cid='gsd-'+Math.random().toString(36).slice(2,12);
-   ws.send(mqttPacket(0x10,[...mqttStr('MQTT'),4,2,0,60,...mqttStr(cid)]));};
-  ws.onmessage=ev=>{
-   const d=new Uint8Array(ev.data);
-   if(d[0]>>4===2){ws.send(mqttPacket(0x82,[0,1,...mqttStr(DASH_TOPIC),0,...TICK_TOPICS.flatMap(t=>[...mqttStr(t),0])]));
-    if(pingTimer)clearInterval(pingTimer);
-    pingTimer=setInterval(()=>{try{ws.send(mqttPacket(0xC0,[]))}catch(e){scheduleReconnect()}},25000);return;}
-   const nb=new Uint8Array(buf.length+d.length);nb.set(buf);nb.set(d,buf.length);buf=nb;
-   while(buf.length>=2){if(buf.length>1048576){buf=new Uint8Array(0);break;}
-    let mult=1,rl=0,i=1;
-    while(i<buf.length){rl+=(buf[i]&0x7F)*mult;mult*=128;i++;if(!(buf[i-1]&0x80))break;}
-    if(buf.length<i+rl)break;
-    const pkt=buf.slice(0,i+rl);buf=buf.slice(i+rl);
-    if(pkt[0]>>4===3){
-     const body=pkt.slice(i);const tlen=(body[0]<<8)|body[1];
-     try{const topic=new TextDecoder().decode(body.slice(2,2+tlen));
-      const msg=JSON.parse(new TextDecoder().decode(body.slice(2+tlen)));
-      lastMqttAt=Date.now();
-      if(TICK_TOPICS.includes(topic))applyTick(msg);else if(topic===DASH_TOPIC){applyPayload(msg);lastDashAt=Date.now();}
-     }catch(e){}
-    }
+let mqttReconnectTimer=null,mqttGen=0,mqttBrokerIdx=1,mqttBackoff=4000,mqttWs=null,lastMsgAt=0;
+function mqttSubscribe(){
+ const gen=++mqttGen;
+ const url=MQTT_BROKERS[mqttBrokerIdx%MQTT_BROKERS.length];
+ let ws;try{ws=new WebSocket(url,'mqtt');}catch(e){scheduleMqttReconnect(gen);return;}
+ mqttWs=ws;ws.binaryType='arraybuffer';
+ let buf=new Uint8Array(0),pingTimer=null,subscribed=false;
+ const dead=()=>gen!==mqttGen;
+ const fail=()=>{if(dead())return;try{ws.close()}catch(e){}scheduleMqttReconnect(gen);};
+ ws.onopen=()=>{if(dead())return;const cid='gsd-'+Math.random().toString(36).slice(2,12);
+  ws.send(mqttPacket(0x10,[...mqttStr('MQTT'),4,2,0,60,...mqttStr(cid)]));};
+ ws.onmessage=ev=>{
+  if(dead())return;lastMsgAt=Date.now();lastMqttAt=lastMsgAt;
+  const d=new Uint8Array(ev.data);
+  const nb=new Uint8Array(buf.length+d.length);nb.set(buf);nb.set(d,buf.length);buf=nb;
+  if(buf.length>8388608){fail();return;} // overflow: reconnect, never desync-clear
+  while(buf.length>=2){
+   let mult=1,rl=0,i=1,complete=false;
+   while(i<buf.length&&i<=5){rl+=(buf[i]&0x7F)*mult;mult*=128;i++;if(!(buf[i-1]&0x80)){complete=true;break;}}
+   if(!complete)break; // remaining-length varint still arriving
+   if(buf.length<i+rl)break;
+   const pkt=buf.slice(0,i+rl);buf=buf.slice(i+rl);
+   const type=pkt[0]>>4,body=pkt.slice(i);
+   if(type===2){ // CONNACK through same parser (coalesced frames safe)
+    if(body.length<2||body[1]!==0){fail();return;}
+    if(!subscribed){subscribed=true;
+     ws.send(mqttPacket(0x82,[0,1,...mqttStr(DASH_TOPIC),0,...TICK_TOPICS.flatMap(t=>[...mqttStr(t),0])]));
+     pingTimer=setInterval(()=>{if(dead()){clearInterval(pingTimer);return;}
+      if(Date.now()-lastMsgAt>70000){clearInterval(pingTimer);fail();return;}
+      try{ws.send(mqttPacket(0xC0,[]))}catch(e){clearInterval(pingTimer);fail();}},25000);}
+   }else if(type===9){ // SUBACK
+    if(body.slice(2).some(c=>c===0x80)){fail();return;}
+    mqttBackoff=4000;
+   }else if(type===3){
+    if(body.length<2)continue;
+    const tlen=(body[0]<<8)|body[1];if(body.length<2+tlen)continue;
+    try{const topic=new TextDecoder().decode(body.slice(2,2+tlen));
+     const msg=JSON.parse(new TextDecoder().decode(body.slice(2+tlen)));
+     if(TICK_TOPICS.includes(topic))applyTick(msg);
+     else if(topic===DASH_TOPIC){
+      const syncMs=msg&&msg.exness&&msg.exness.last_sync?Date.parse(msg.exness.last_sync):0;
+      applyPayload(msg);
+      if(syncMs&&Date.now()-syncMs<120000)lastDashAt=Date.now();
+     }
+    }catch(e){}
    }
-  };
-  ws.onclose=scheduleReconnect;
-  ws.onerror=()=>{try{ws.close()}catch(e){}scheduleReconnect();};
- }catch(e){setTimeout(()=>mqttSubscribe(url),5000);}
+  }
+ };
+ ws.onclose=()=>{if(pingTimer)clearInterval(pingTimer);if(!dead())scheduleMqttReconnect(gen);};
+ ws.onerror=()=>{if(!dead())fail();};
+}
+function scheduleMqttReconnect(gen){
+ if(gen!==mqttGen||mqttReconnectTimer)return;
+ mqttBrokerIdx++; // rotate broker on failure
+ const wait=mqttBackoff+Math.random()*1000;
+ mqttBackoff=Math.min(60000,mqttBackoff*2);
+ mqttReconnectTimer=setTimeout(()=>{mqttReconnectTimer=null;mqttSubscribe();},wait);
+}
+function mqttEnsure(){
+ if(!mqttWs||mqttWs.readyState>1||Date.now()-lastMsgAt>70000){
+  if(mqttReconnectTimer){clearTimeout(mqttReconnectTimer);mqttReconnectTimer=null;}
+  mqttSubscribe();
+ }
 }
 function applyPayload(d){
- // One generation at a time: state+exness always from the same sync.
- if(d.exness)renderExness(d.exness);
- if(d.state)renderState(d.state);
- if(d.state_btc)renderBtcState(d.state_btc);
+ if(!d||typeof d!=='object'||Array.isArray(d))return;
+ if(d.exness&&typeof d.exness==='object')renderExness(d.exness);
+ if(d.state&&typeof d.state==='object')renderState(d.state);
+ if(d.state_btc&&typeof d.state_btc==='object')renderBtcState(d.state_btc);
 }
+let freshGen=0,lastFetchAt=0;
 async function fresh(){
- if(Date.now()-lastDashAt<40000)return; // dashboard payload stream primary; tick alone does not prove state fresh
+ if(Date.now()-lastDashAt<40000)return;
+ if(Date.now()-lastFetchAt<45000)return;
+ lastFetchAt=Date.now();
+ const gen=++freshGen;
  try{
-  const r=await fetch('https://api.github.com/repos/VexorHQ/gold-paper-bot/contents/dashboard.json?ref=state',{cache:'no-store',headers:{'Accept':'application/vnd.github.raw+json'}});
+  const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),8000);
+  const r=await fetch('https://api.github.com/repos/VexorHQ/gold-paper-bot/contents/dashboard.json?ref=state',{cache:'no-store',signal:ctl.signal,headers:{'Accept':'application/vnd.github.raw+json'}});
+  clearTimeout(to);
   if(!r.ok)throw new Error('fallback HTTP '+r.status);
-  const d=await r.json();applyPayload(d);
- }catch(e){}
+  const d=await r.json();
+  if(gen!==freshGen)return;
+  applyPayload(d);
+ }catch(e){
+  const q=$('q-age');if(q&&!lastEx)q.textContent='Fallback data gagal — menunggu stream MQTT…';
+ }
 }
 renderControl();renderPair();
-mqttSubscribe('wss://broker.emqx.io:8084/mqtt');
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){lastDashAt=0;fresh();}});
-window.addEventListener('online',()=>{lastDashAt=0;fresh();});
+mqttSubscribe();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){mqttEnsure();lastDashAt=0;lastFetchAt=0;fresh();}});
+window.addEventListener('online',()=>{mqttEnsure();lastDashAt=0;lastFetchAt=0;fresh();});
+window.addEventListener('resize',()=>drawSpark());
 fresh();setInterval(fresh,60000);
 </script><script>
 (function(){
@@ -1224,9 +1348,15 @@ fresh();setInterval(fresh,60000);
   var hint = document.getElementById('pwaHint');
   var dismissed=false; try{dismissed=!!localStorage.getItem('pwaHintDismissed')}catch(e){} if (hint && isiOS && !standalone && !dismissed) hint.hidden = false;
   var close = document.getElementById('pwaHintClose');
-  if (close) close.onclick = function(){ hint.hidden = true; try{localStorage.setItem('pwaHintDismissed','1')}catch(e){} };
+  if (close && hint) close.onclick = function(){ hint.hidden = true; try{localStorage.setItem('pwaHintDismissed','1')}catch(e){} };
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); });
+    window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(function(reg){
+      document.addEventListener('visibilitychange',function(){if(!document.hidden)reg.update().catch(function(){});});
+    }).catch(function(){});
+    var swReloaded=false;
+    navigator.serviceWorker.addEventListener('controllerchange',function(){
+      if(swReloaded)return;swReloaded=true;location.reload();
+    }); });
   }
 })();
 </script>

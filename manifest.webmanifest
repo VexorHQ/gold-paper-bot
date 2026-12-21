@@ -1,5 +1,5 @@
 {
-  "background_color": "#07090e",
+  "background_color": "#0B0D10",
   "description": "Dashboard bot scalping XAUUSD demo Exness MT5 realtime",
   "display": "standalone",
   "icons": [
@@ -18,10 +18,10 @@
   ],
   "lang": "id",
   "name": "Gold Scalper",
-  "orientation": "portrait",
+  "orientation": "any",
   "scope": "./",
   "short_name": "Gold Scalper",
   "start_url": "./?source=pwa",
-  "theme_color": "#07090e",
+  "theme_color": "#0B0D10",
   "id": "./"
 }
