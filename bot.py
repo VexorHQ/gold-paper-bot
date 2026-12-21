@@ -81,11 +81,12 @@ W75_LOCK_ATR5 = CFG["lock_atr5"]        # locked profit distance from entry
 RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
 # Layering (Junes 21 Dec 2026): max ONE add-on leg, half the base lot,
 # only for positions floating >=10 minutes (avoid stuck waiting).
-# Two paths, both need vote >=4 same direction + M5 trend aligned +
-# margin + not near TP: (a) profit path — profit lock armed +
-# favourable move >=0.75 ATR5, layer SL = base lock price;
-# (b) stuck path — age >=10m even if lock not armed / move small,
-# layer SL = base SL (same stop level, bounded risk), TP = base TP.
+# Two paths, both need margin + not near TP: (a) profit path —
+# profit lock armed + favourable move >=0.75 ATR5 + vote >=4 same
+# direction + M5 trend aligned, layer SL = base lock price;
+# (b) stuck path — age >=10m even if lock not armed / move adverse
+# / trend against (that is exactly the stuck case), layer SL =
+# base SL (same stop level, bounded risk), TP = base TP.
 LAYER_MAX = 1
 LAYER_MOVE_ATR5 = 0.75
 LAYER_VOTE_MIN = 4
@@ -470,11 +471,11 @@ def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts, margin_free_ok)
     atr5 = float(pos.get("atr5") or 0)
     if atr5 <= 0: return False, "atr5 invalid"
     if (pos["tp"] - price) * d < LAYER_TP_REMAIN_ATR5 * atr5: return False, "terlalu dekat TP"
-    if ind_dir != pos["side"] or ind_score * d < LAYER_VOTE_MIN: return False, "vote tidak searah/kuat"
-    if trend != ("up" if d > 0 else "down"): return False, "tren M5 tidak searah"
     if not margin_free_ok: return False, "margin layer tidak cukup"
     move = (price - pos["entry"]) * d
     if pos.get("be") and move >= LAYER_MOVE_ATR5 * atr5:
+        if ind_dir != pos["side"] or ind_score * d < LAYER_VOTE_MIN: return False, "vote tidak searah/kuat"
+        if trend != ("up" if d > 0 else "down"): return False, "tren M5 tidak searah"
         # Profit path: base SL must already lock profit.
         if (pos["sl"] - pos["entry"]) * d <= 0: return False, "SL belum profit"
         return True, "profit"

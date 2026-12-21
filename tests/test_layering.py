@@ -24,10 +24,11 @@ class LayerGate(unittest.TestCase):
     def test_stuck_near_base_sl_no_layer(self):
         p = pos(be=False, sl=91.0)
         self.assertFalse(self.ok(p, price=91.5))  # <0.25 ATR5 to SL
-    def test_stuck_vote_opposite_no_layer(self):
+    def test_stuck_vote_opposite_still_layers(self):
+        # stuck case is usually trend-against; age>=10m is the trigger
         p = pos(be=False, sl=91.0)
-        self.assertFalse(self.ok(p, price=99.0, d="short", score=-6))
-        self.assertFalse(self.ok(p, price=99.0, trend="down"))
+        self.assertTrue(self.ok(p, price=99.0, d="short", score=-6))
+        self.assertTrue(self.ok(p, price=99.0, trend="down"))
     def test_near_tp(self): self.assertFalse(self.ok(pos(), price=104.0))
     def test_vote_weak_or_opposite(self):
         self.assertFalse(self.ok(pos(), score=3))
