@@ -18,7 +18,7 @@ Modes:
 VM egress is proxy-only: websocket goes through local forwarder
 127.0.0.1:18080 (~/workspace/mt5-exness/proxy_fwd.py) when reachable.
 """
-import json, os, socket, sys, time
+import json, os, socket, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER = os.environ.get("MT5_SERVER", "Exness-MT5Trial7")
@@ -36,16 +36,102 @@ EXNESS_STATUS = os.path.join(HERE, "exness.json")
 MARKET = os.path.join(HERE, "market.json")
 RISK_PCT = 0.005
 
+# Daemon mode (22 Dec 2026, Junes: "perbaiki lagi" delay/akurasi):
+# one persistent MT5 connection instead of reconnect+login+init every
+# cycle (~7s of the ~25-35s cycle), a persistent tick listener feeding
+# a cache instead of subscribe/wait/stop per capture_tick call, candle
+# cache merged incrementally instead of re-fetching 1000 M1 + 1000 M5
+# bars per pair per cycle, and inactive pairs (not selected, flat on
+# paper AND MT5) skipped entirely. One-shot modes keep old behaviour.
+DAEMON = False
+_TICK_CACHE = {}          # symbol -> (receipt_ts, tick dict)
+_TICK_LOCK = threading.Lock()
+_CANDLE_CACHE = {}        # symbol -> {"m1": [...], "m5": [...], "ts": t}
+_ACC_CACHE = {"ts": 0.0, "acc": None}
+# Ghost book entries: with a persistent connection the position book
+# keeps showing tickets the server already closed (close returns
+# DONE / 10036 yet the ticket stays on the book for many cycles).
+# One-shot mode hid this by reconnecting; the daemon must remember
+# confirmed-closed tickets and filter them everywhere, or every
+# cycle re-closes ghosts (~10s sync) and the dashboard shows phantom
+# "layers". Recent opens likewise guard against duplicate opens
+# while a just-opened leg is not on the book yet.
+_GHOST_TICKETS = set()
+_RECENT_OPENS = {}        # tag -> ts of successful open order
+_HIST_CACHE = {"ts": 0.0, "raw": None}
+
+
+def live_positions(c):
+    return [p for p in c.get_positions()
+            if getattr(p, "ticket", None) not in _GHOST_TICKETS]
+
+
+def _cache_tick(t):
+    sym = getattr(t, "symbol", "")
+    if not sym or not getattr(t, "bid", None):
+        return
+    with _TICK_LOCK:
+        _TICK_CACHE[sym] = (time.time(), {
+            "bid": t.bid, "ask": t.ask, "last": t.last,
+            "spread": round(t.ask - t.bid, 3),
+            "timestamp": t.timestamp or int(time.time())})
+
+
+def cached_tick(symbol, max_age=2.5):
+    with _TICK_LOCK:
+        hit = _TICK_CACHE.get(symbol)
+    if hit and time.time() - hit[0] <= max_age:
+        return dict(hit[1])
+    return None
+
+
+def merge_candles(old, new, cap=1000):
+    """Merge fetched bars into the cache by bar time: the forming bar
+    is replaced by its fresher version, closed bars are immutable, so
+    incremental fetch is exactly as accurate as a full re-fetch."""
+    by_time = {int(c[0]): c for c in old or []}
+    for c in new or []:
+        by_time[int(c[0])] = c
+    return [by_time[t] for t in sorted(by_time)][-cap:]
+
+
+def pair_active(selection, symbol, paper_count, mt5_count, pending=0):
+    """A pair needs feed/bot/sync when it is selected for entries, or
+    when it still holds a paper/MT5 position to manage, or a queued
+    replacement entry. Flat + unselected = pure delay, skip it."""
+    sel = {"xau": "XAUUSDm", "btc": "BTCUSDm"}.get(selection)
+    return (sel is None or sel == symbol or paper_count > 0
+            or mt5_count > 0 or pending > 0)
+
+
+def history_cache_ok(prev, balance, cur_tickets, cache_age):
+    """Reuse cached deals while nothing closed: an OPEN adds a ticket
+    but cannot change deal history, so only a disappeared ticket, a
+    balance change, or a stale cache forces the slow history fetch."""
+    prev_deals = prev.get("deals") or []
+    prev_tickets = {d.get("ticket")
+                    for d in prev.get("positions_detail") or []}
+    return bool(prev_deals
+                and (prev.get("history_stats") or {}).get("by_symbol")
+                and all("net_profit" in d for d in prev_deals)
+                and prev.get("balance") == balance
+                and prev_tickets <= set(cur_tickets)
+                and cache_age < 300)
+
 
 
 def account_summary(c, tries=4):
     """get_account_summary() intermittently returns None (17 Dec 21:20 WIB:
     status snapshot froze with sync_error 'NoneType' has no 'account',
     dashboard account numbers stopped updating). Retry before failing."""
+    if DAEMON and _ACC_CACHE["acc"] is not None \
+            and time.time() - _ACC_CACHE["ts"] < 1.5:
+        return _ACC_CACHE["acc"]
     acc = None
     for i in range(tries):
         acc = c.get_account_summary()
         if acc is not None and getattr(acc, "account", None) is not None:
+            _ACC_CACHE.update(ts=time.time(), acc=acc)
             return acc
         time.sleep(0.5 * (i + 1))
     raise RuntimeError("account summary unavailable after retries")
@@ -169,6 +255,19 @@ def lots_for(c, equity, dist, fx=16700.0):
 def capture_tick(c, wait=3.0, symbol=None):
     symbol = symbol or SYMBOL
     """Latest MT5 tick (bid/ask) for SYMBOL, straight from Exness."""
+    hit = cached_tick(symbol)
+    if hit:
+        return hit
+    if DAEMON:
+        # Persistent listener is running: poll its cache instead of
+        # starting/stopping a second listener on the same client.
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            time.sleep(0.05)
+            hit = cached_tick(symbol)
+            if hit:
+                return hit
+        return cached_tick(symbol, max_age=10.0)
     ticks = []
     def on_tick(t):
         if getattr(t, "symbol", "") == symbol:
@@ -333,12 +432,13 @@ def write_status(c, result):
         # missed while feed/bot/sync run, so a just-closed ticket was
         # still published as open (21 Dec 2026 gold stale-close event
         # next to the same ticket in positions_detail).
-        try:
-            c.init_trading()
-        except Exception:
-            pass
+        if not DAEMON:
+            try:
+                c.init_trading()
+            except Exception:
+                pass
         acc = account_summary(c)
-        positions = c.get_positions()
+        positions = live_positions(c)
         # mt5direct mis-parses leverage (offset 93 -> 2000000000) and so
         # reports margin 0 / free_margin = equity, which disagrees with
         # MT5. Real leverage sits at raw offset 111 (verified: 100).
@@ -418,15 +518,9 @@ def write_status(c, result):
         prev_deals = prev_status.get("deals") or []
         deals_fetched_at = prev_status.get("deals_fetched_at") or 0
         cache_age = time.time() - deals_fetched_at if deals_fetched_at else 9999
-        prev_tickets = sorted(d.get("ticket") for d in prev_status.get("positions_detail") or [])
         cur_tickets = sorted(p.ticket for p in positions)
-        if (prev_deals
-                and (prev_status.get("history_stats") or {}).get("by_symbol")
-                and all("net_profit" in d for d in prev_deals)
-                and prev_status.get("positions") == len(positions)
-                and prev_status.get("balance") == acc.account.balance
-                and prev_tickets == cur_tickets
-                and cache_age < 300):
+        if history_cache_ok(prev_status, acc.account.balance,
+                            cur_tickets, cache_age):
             deals = prev_deals
             hist = None
         else:
@@ -545,14 +639,24 @@ def feed(c, symbol=None, market_file=None):
     """Latest Exness data -> market file (bot signal source) + status."""
     symbol = symbol or SYMBOL
     market_path = os.path.join(HERE, market_file) if market_file else MARKET
-    c.get_symbols(); c.subscribe_by_name(symbol); time.sleep(0.3)
+    if not DAEMON:
+        c.get_symbols(); c.subscribe_by_name(symbol); time.sleep(0.3)
     # 1000 bars + tick volume: EMA200/ADX/SAR warm-up and true VWAP.
     # Old 300 M1 bars biased EMA200 and discarded tick_volume, so the
     # bot's "VWAP" was an unweighted SMA (21 Dec 2026 indicator fix).
+    # Daemon: full 1000-bar fetch once, then merge only the last few
+    # bars per cycle (forming bar refreshed, closed bars immutable).
     def conv(cs): return [[int(x.time), x.open, x.high, x.low, x.close,
                            int(getattr(x, "tick_volume", 0) or 0)] for x in cs]
-    m1 = conv(c.get_candles(symbol, "M1", 1000))
-    m5 = conv(c.get_candles(symbol, "M5", 1000))
+    cache = _CANDLE_CACHE.get(symbol) if DAEMON else None
+    if cache and time.time() - cache["ts"] < 180 and len(cache["m1"]) >= 900:
+        m1 = merge_candles(cache["m1"], conv(c.get_candles(symbol, "M1", 4)))
+        m5 = merge_candles(cache["m5"], conv(c.get_candles(symbol, "M5", 3)))
+    else:
+        m1 = conv(c.get_candles(symbol, "M1", 1000))
+        m5 = conv(c.get_candles(symbol, "M5", 1000))
+    if DAEMON:
+        _CANDLE_CACHE[symbol] = {"m1": m1, "m5": m5, "ts": time.time()}
     acc = account_summary(c)
     tick = capture_tick(c, wait=1.0, symbol=symbol)
     data = {"ts": int(time.time()), "source": f"Exness {symbol}", "symbol": symbol,
@@ -610,11 +714,15 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
     # Refresh the position book from the server before deciding: the
     # book is seeded at login and kept by push frames, which are missed
     # while feed/bot run — a stale book makes sync open a duplicate.
+    # init_trading refreshes the book from the server: without it a
+    # persistent connection never sees its own new opens (verified
+    # live 22 Dec: paper 4 vs MT5 book 2). Ghost filter above handles
+    # the opposite lag (closed tickets lingering on the book).
     try:
         c.init_trading()
     except Exception:
         pass
-    real = [p for p in c.get_positions() if getattr(p, "symbol", "") == symbol]
+    real = [p for p in live_positions(c) if getattr(p, "symbol", "") == symbol]
     gs = [p for p in real if str(getattr(p, "comment", "")).startswith(prefix)]
     # Next-entry (22 Dec 2026): floating>=10m opens a new independent
     # entry ONCE (old position stays open); thereafter a new entry
@@ -653,9 +761,18 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
             res = c.close_position(symbol, p.ticket, lots=p.volume,
                                    pos_type=p.type or "BUY")
             if getattr(res, "retcode", None) == 10036:
+                _GHOST_TICKETS.add(p.ticket)
                 stale_closed += 1
                 events.append(f"stale {p.ticket} already closed on "
                               f"MT5 (10036), book was stale")
+                continue
+            if DAEMON and retcode_ok(res):
+                # Server confirmed the close; the book lagging behind
+                # must not block the replacement entry this cycle.
+                _GHOST_TICKETS.add(p.ticket)
+                stale_closed += 1
+                events.append(f"closed stale demo ticket {p.ticket} "
+                              f"({p.comment}): {res}")
                 continue
             # Close is async: retcode ok but the position can still be
             # on the book for ~60-90s (seen 18 Dec 2026: new position
@@ -668,10 +785,10 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                     c.init_trading()
                 except Exception:
                     pass
-                still = [q for q in c.get_positions() if q.ticket == p.ticket]
+                still = [q for q in live_positions(c) if q.ticket == p.ticket]
                 if not still:
                     break
-                time.sleep(1.0)
+                time.sleep(0.3 if DAEMON else 1.0)
             if still:
                 stale_failed = True
                 events.append(f"stale close FAILED {p.ticket}: {res}")
@@ -696,6 +813,11 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                 try:
                     res = c.modify_sl_tp(symbol, p.ticket, sl=want_sl,
                                          tp=round(leg["tp"], 2))
+                    if getattr(res, "retcode", None) == 10036:
+                        # Already closed on MT5 (SL/TP hit there):
+                        # ghost it so next sync anti-resurrect closes
+                        # the paper leg and queues the replacement.
+                        _GHOST_TICKETS.add(p.ticket)
                     events.append(f"SL/TP synced {lt}" if retcode_ok(res)
                                   else f"sl/tp sync FAILED {lt}: {res}")
                 except Exception as e:
@@ -709,11 +831,16 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
         tick = (capture_tick(c, wait=2.5, symbol=symbol)
                 or capture_tick(c, wait=2.5, symbol=symbol))
         hist_raw = []
-        try:
-            hist = fetch_history(c)
-            hist_raw = hist[0] if isinstance(hist, tuple) else (hist or [])
-        except Exception:
-            pass
+        if DAEMON and _HIST_CACHE["raw"] is not None \
+                and time.time() - _HIST_CACHE["ts"] < 8:
+            hist_raw = _HIST_CACHE["raw"]
+        else:
+            try:
+                hist = fetch_history(c)
+                hist_raw = hist[0] if isinstance(hist, tuple) else (hist or [])
+                _HIST_CACHE.update(ts=time.time(), raw=hist_raw)
+            except Exception:
+                pass
         closed_any = False
         for pos, leg, tag, is_base in leg_rows:
             if not is_base or tag in matched:
@@ -805,6 +932,10 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
         for lt, leg in zip(leg_tags, legs):
             if lt in matched:
                 continue
+            if DAEMON and time.time() - _RECENT_OPENS.get(lt, 0) < 25:
+                events.append(f"skip reopen {lt}: baru dibuka, "
+                              f"menunggu buku MT5")
+                continue
             # Layer SL hit on MT5 first: never resurrect a closed leg.
             try:
                 _raw = hist_raw
@@ -823,7 +954,7 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                     lev = struct.unpack_from("<I", acc.account.raw.payload, 111)[0]
                 fx_m = float(leg.get("fx_usdidr") or st.get("fx_usdidr") or 16700)
                 used = sum(p.volume * p.contract_size * p.price_current
-                           * fx_m / lev for p in c.get_positions())
+                           * fx_m / lev for p in live_positions(c))
                 need_m = (lots * float(leg.get("contract_size") or 100.0)
                           * ((tick["bid"] + tick["ask"]) / 2) * fx_m / lev)
                 if need_m > acc.equity - used:
@@ -834,18 +965,20 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
             fn = c.buy if leg["side"] == "long" else c.sell
             res = fn(symbol, lots, sl=round(leg["sl"], 2),
                      tp=round(leg["tp"], 2), comment=lt)
+            if retcode_ok(res):
+                _RECENT_OPENS[lt] = time.time()
             opened = []
             for _ in range(6):
                 try:
                     c.init_trading()
                 except Exception:
                     pass
-                opened = [q for q in c.get_positions()
+                opened = [q for q in live_positions(c)
                           if getattr(q, "symbol", "") == symbol
                           and str(getattr(q, "comment", "")) == lt]
                 if opened:
                     break
-                time.sleep(0.5)
+                time.sleep(0.2 if DAEMON else 0.5)
             if opened:
                 # Broker can drop SL/TP from a market order: verify the
                 # leg on the book actually carries them, fix at once.
@@ -881,8 +1014,205 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
             "real_positions": len(real)}
 
 
+
+def _run_bot(symbol):
+    import subprocess
+    try:
+        bot = subprocess.run(
+            [sys.executable, os.path.join(HERE, "bot.py")],
+            capture_output=True, text=True, timeout=60,
+            env={**os.environ, "BOT_SYMBOL": symbol})
+        out = (bot.stdout or "").strip()[-300:]
+        if bot.returncode != 0:
+            out = "BOT ERROR rc=%s %s" % (
+                bot.returncode, (bot.stderr or bot.stdout or "")[-300:])
+        return out
+    except Exception as e:
+        return "BOT ERROR %s" % e
+
+
+def active_pairs(c):
+    """Pairs needing feed/bot/sync this cycle (see pair_active)."""
+    try:
+        selection = str(json.load(open(os.path.join(
+            HERE, "pair.json"))).get("pair", "both")).lower()
+    except Exception:
+        selection = "both"
+    try:
+        real = live_positions(c)
+    except Exception:
+        real = []
+    out = []
+    for pr in PAIRS:
+        paper_n = pending = 0
+        try:
+            st = json.load(open(os.path.join(HERE, pr["state"])))
+            paper_n = len(paper_positions(st))
+            pending = int(st.get("pending_next_entries") or 0)
+        except Exception:
+            pass
+        mt5_n = sum(1 for p in real
+                    if getattr(p, "symbol", "") == pr["symbol"])
+        if pair_active(selection, pr["symbol"], paper_n, mt5_n, pending):
+            out.append(pr)
+    return out or PAIRS[:1]
+
+
+def run_cycle(c, t0=None, timing=None):
+    """One feed -> bot -> sync -> status cycle over active pairs."""
+    t0 = t0 or time.time()
+    timing = timing if timing is not None else {}
+    pairs = active_pairs(c)
+    feeds, bots, syncs = {}, {}, {}
+    for pr in pairs:
+        try:
+            feeds[pr["symbol"]] = feed(c, pr["symbol"], pr["market"])
+        except Exception as e:
+            feeds[pr["symbol"]] = {"error": str(e)[:200]}
+    timing["feed"] = round(time.time() - t0, 2)
+    for pr in pairs:
+        bots[pr["symbol"]] = _run_bot(pr["symbol"])
+    timing["bot"] = round(time.time() - t0, 2)
+    events = []
+    for pr in pairs:
+        try:
+            r = sync(c, pr["symbol"], pr["state"], pr["prefix"])
+        except Exception as e:
+            r = {"mode": "sync-error",
+                 "events": [f"{pr['symbol']} sync error: {e}"]}
+        syncs[pr["symbol"]] = r
+        events += [f"[{pr['symbol']}] {e}" for e in r.get("events", [])]
+    # NO-DELAY replacement (Junes 22 Dec 2026): a TP/SL hit found by
+    # sync() only QUEUES pending_next_entries; open the replacement in
+    # THIS cycle: fresh feed -> bot -> sync mirror. Cap rounds so
+    # instant hits cannot loop forever; stop when pending does not
+    # decrease (margin/fresh gate held the entry).
+    for _round in range(3):
+        due = []
+        for pr in pairs:
+            try:
+                _st = json.load(open(os.path.join(HERE, pr["state"])))
+                if int(_st.get("pending_next_entries") or 0) > 0:
+                    due.append(pr)
+            except Exception:
+                pass
+        if not due:
+            break
+        before = {}
+        for pr in due:
+            try:
+                before[pr["symbol"]] = int(json.load(open(
+                    os.path.join(HERE, pr["state"]))).get(
+                    "pending_next_entries") or 0)
+            except Exception:
+                before[pr["symbol"]] = 0
+            try:
+                feeds[pr["symbol"]] = feed(c, pr["symbol"], pr["market"])
+                bots[pr["symbol"]] = _run_bot(pr["symbol"])
+                r = sync(c, pr["symbol"], pr["state"], pr["prefix"])
+                syncs[pr["symbol"]] = r
+                events += [f"[{pr['symbol']}] {e}"
+                           for e in r.get("events", [])]
+            except Exception as e:
+                events.append(f"[{pr['symbol']}] fast replacement "
+                              f"error: {e}")
+        after = 0
+        for pr in due:
+            try:
+                after += int(json.load(open(os.path.join(
+                    HERE, pr["state"]))).get(
+                    "pending_next_entries") or 0)
+            except Exception:
+                pass
+        if after >= sum(before.values()):
+            break
+    timing["sync"] = round(time.time() - t0, 2)
+    result = {"mode": "sync-live-demo", "events": events,
+              "feed": feeds, "bot": bots, "syncs": syncs}
+    stt = write_status(c, result)
+    timing["status"] = round(time.time() - t0, 2)
+    print(json.dumps({"mode": result.get("mode"),
+                      "events": result.get("events", []),
+                      "bot": result.get("bot"),
+                      "balance": stt.get("balance"),
+                      "equity": stt.get("equity"),
+                      "positions": stt.get("positions"),
+                      "timing_s": timing}, default=str), flush=True)
+    return stt
+
+
+def daemon():
+    """Persistent cycle loop on ONE MT5 connection. Exits after
+    DAEMON_MAX_SEC (default 25m, session refresh) or when bot/adapter
+    code changes on disk; run_all/cron relaunches it. Reconnects with
+    backoff on connection failure; a failed cycle never opens paper
+    without MT5 mirror (same rule as one-shot)."""
+    global DAEMON
+    DAEMON = True
+    max_sec = float(os.environ.get("DAEMON_MAX_SEC", "1500"))
+    deadline = time.time() + max_sec
+    code_files = [os.path.join(HERE, f)
+                  for f in ("exness_adapter.py", "bot.py")]
+    mtimes = {f: os.path.getmtime(f) for f in code_files}
+    failures = 0
+    while time.time() < deadline:
+        c = None
+        try:
+            t0 = time.time()
+            c = connect()
+            print(json.dumps({"daemon": "connected",
+                              "connect_s": round(time.time() - t0, 2)}),
+                  flush=True)
+            try:
+                c.init_trading()
+            except Exception as e:
+                print("init_trading:", e, flush=True)
+            # ONE variadic subscribe + persistent tick listener.
+            try:
+                c.get_symbols()
+                c.subscribe_by_name(*[pr["symbol"] for pr in PAIRS])
+                c.on_tick(_cache_tick)
+                c.start_tick_listener()
+            except Exception as e:
+                print("tick listener:", e, flush=True)
+            failures = 0
+            while time.time() < deadline:
+                if any(os.path.getmtime(f) != mtimes[f]
+                       for f in code_files):
+                    print(json.dumps({"daemon": "code changed, exit"}),
+                          flush=True)
+                    return 0
+                ct0 = time.time()
+                run_cycle(c, ct0, {})
+                # Back-to-back cycles: a TP/SL hit is seen within one
+                # short cycle and its replacement opens in that same
+                # cycle. Small pause avoids hammering the server.
+                time.sleep(0.5)
+        except Exception as e:
+            failures += 1
+            print(json.dumps({"daemon": "error", "failures": failures,
+                              "error": str(e)[:300]}), flush=True)
+            if failures >= 5:
+                return 1
+            time.sleep(min(3 * failures, 15))
+        finally:
+            if c is not None:
+                try:
+                    c.stop_tick_listener()
+                except Exception:
+                    pass
+                try:
+                    c.logout()
+                except Exception:
+                    pass
+    print(json.dumps({"daemon": "max lifetime, exit"}), flush=True)
+    return 0
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "dry"
+    if mode == "daemon":
+        return daemon()
     t0 = time.time(); timing = {}
     c = connect(); timing["connect"] = round(time.time() - t0, 2)
     try:
@@ -907,99 +1237,7 @@ def _main(c, mode, t0, timing):
         print("init_trading:", e)
     timing["init"] = round(time.time() - t0, 2)
     if mode == "all":
-        import subprocess
-        feeds, bots, syncs = {}, {}, {}
-        for pr in PAIRS:
-            try:
-                feeds[pr["symbol"]] = feed(c, pr["symbol"], pr["market"])
-            except Exception as e:
-                feeds[pr["symbol"]] = {"error": str(e)[:200]}
-        timing["feed"] = round(time.time() - t0, 2)
-        for pr in PAIRS:
-            try:
-                bot = subprocess.run(
-                    [sys.executable, os.path.join(HERE, "bot.py")],
-                    capture_output=True, text=True, timeout=60,
-                    env={**os.environ, "BOT_SYMBOL": pr["symbol"]})
-                out = (bot.stdout or "").strip()[-300:]
-                if bot.returncode != 0:
-                    out = "BOT ERROR rc=%s %s" % (
-                        bot.returncode, (bot.stderr or bot.stdout or "")[-300:])
-            except Exception as e:
-                out = "BOT ERROR %s" % e
-            bots[pr["symbol"]] = out
-        timing["bot"] = round(time.time() - t0, 2)
-        events = []
-        for pr in PAIRS:
-            try:
-                r = sync(c, pr["symbol"], pr["state"], pr["prefix"])
-            except Exception as e:
-                r = {"mode": "sync-error", "events": [f"{pr['symbol']} sync error: {e}"]}
-            syncs[pr["symbol"]] = r
-            events += [f"[{pr['symbol']}] {e}" for e in r.get("events", [])]
-        # NO-DELAY replacement (Junes 22 Dec 2026): a TP/SL hit found
-        # by sync() only QUEUES pending_next_entries; the bot already
-        # ran this cycle, so the replacement used to wait a whole
-        # next cycle (~25-40s: reconnect+feed both pairs). Open it in
-        # THIS cycle instead: fresh feed (accurate live price/vote,
-        # not the stale pre-close snapshot) -> bot -> sync mirror.
-        # Cap rounds so instant hits cannot loop forever; stop when
-        # pending does not decrease (margin/fresh gate held entry).
-        for _round in range(3):
-            due = []
-            for pr in PAIRS:
-                try:
-                    _st = json.load(open(os.path.join(HERE, pr["state"])))
-                    if int(_st.get("pending_next_entries") or 0) > 0:
-                        due.append(pr)
-                except Exception:
-                    pass
-            if not due:
-                break
-            before = {}
-            for pr in due:
-                try:
-                    before[pr["symbol"]] = int(json.load(open(
-                        os.path.join(HERE, pr["state"]))).get(
-                        "pending_next_entries") or 0)
-                except Exception:
-                    before[pr["symbol"]] = 0
-                try:
-                    feeds[pr["symbol"]] = feed(c, pr["symbol"], pr["market"])
-                    bot = subprocess.run(
-                        [sys.executable, os.path.join(HERE, "bot.py")],
-                        capture_output=True, text=True, timeout=60,
-                        env={**os.environ, "BOT_SYMBOL": pr["symbol"]})
-                    bots[pr["symbol"]] = (bot.stdout or "").strip()[-300:]
-                    r = sync(c, pr["symbol"], pr["state"], pr["prefix"])
-                    syncs[pr["symbol"]] = r
-                    events += [f"[{pr['symbol']}] {e}"
-                               for e in r.get("events", [])]
-                except Exception as e:
-                    events.append(f"[{pr['symbol']}] fast replacement "
-                                  f"error: {e}")
-            after = 0
-            for pr in due:
-                try:
-                    after += int(json.load(open(os.path.join(
-                        HERE, pr["state"]))).get(
-                        "pending_next_entries") or 0)
-                except Exception:
-                    pass
-            if after >= sum(before.values()):
-                break
-        timing["sync"] = round(time.time() - t0, 2)
-        result = {"mode": "sync-live-demo", "events": events,
-                  "feed": feeds, "bot": bots, "syncs": syncs}
-        stt = write_status(c, result)
-        timing["status"] = round(time.time() - t0, 2)
-        print(json.dumps({"mode": result.get("mode"),
-                          "events": result.get("events", []),
-                          "bot": result.get("bot"),
-                          "balance": stt.get("balance"),
-                          "equity": stt.get("equity"),
-                          "positions": stt.get("positions"),
-                          "timing_s": timing}, default=str))
+        run_cycle(c, t0, timing)
     elif mode == "feed":
         result = feed(c); write_status(c, {"mode": "feed", "events": ["data Exness terbaru"]})
         print(json.dumps(result, default=str))

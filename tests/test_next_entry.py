@@ -184,3 +184,33 @@ class TightenedSLTP(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class DaemonHelpers(unittest.TestCase):
+    def test_merge_candles_refreshes_forming_bar(self):
+        old = [[100, 1, 2, 0.5, 1.5, 10], [160, 1.5, 2, 1, 1.2, 5]]
+        new = [[160, 1.5, 2.5, 1, 2.4, 9], [220, 2.4, 3, 2, 2.8, 3]]
+        merged = adapter.merge_candles(old, new)
+        self.assertEqual([c[0] for c in merged], [100, 160, 220])
+        self.assertEqual(merged[1][4], 2.4)   # forming bar refreshed
+        self.assertEqual(merged[0][4], 1.5)   # closed bar untouched
+        self.assertEqual(len(adapter.merge_candles(
+            [[i, 0, 0, 0, 0, 0] for i in range(1005)], [])), 1000)
+    def test_pair_active_skips_flat_unselected(self):
+        self.assertTrue(adapter.pair_active("xau", "XAUUSDm", 0, 0))
+        self.assertFalse(adapter.pair_active("xau", "BTCUSDm", 0, 0))
+        # positions still managed even when pair unselected
+        self.assertTrue(adapter.pair_active("xau", "BTCUSDm", 1, 0))
+        self.assertTrue(adapter.pair_active("xau", "BTCUSDm", 0, 1))
+        self.assertTrue(adapter.pair_active("xau", "BTCUSDm", 0, 0, 1))
+        self.assertTrue(adapter.pair_active("both", "BTCUSDm", 0, 0))
+    def test_history_cache_reuse_on_open_not_close(self):
+        prev = {"deals": [{"net_profit": 1.0}],
+                "history_stats": {"by_symbol": {"XAUUSDm": {}}},
+                "balance": 100.0,
+                "positions_detail": [{"ticket": 1}, {"ticket": 2}]}
+        # open adds ticket 3: history unchanged, reuse
+        self.assertTrue(adapter.history_cache_ok(prev, 100.0, [1, 2, 3], 10))
+        # close removes ticket 2 / balance moves: refetch
+        self.assertFalse(adapter.history_cache_ok(prev, 100.0, [1], 10))
+        self.assertFalse(adapter.history_cache_ok(prev, 101.0, [1, 2], 10))
+        self.assertFalse(adapter.history_cache_ok(prev, 100.0, [1, 2], 999))
