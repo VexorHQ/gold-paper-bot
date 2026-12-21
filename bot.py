@@ -79,21 +79,15 @@ W75_TP_ATR5 = CFG["tp_atr5"]
 W75_BE_TRIG_ATR5 = CFG["be_trig_atr5"]  # favorable move arming profit lock
 W75_LOCK_ATR5 = CFG["lock_atr5"]        # locked profit distance from entry
 RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
-# Layering (Junes 21 Dec 2026): max ONE add-on leg, half the base lot,
-# only for positions floating >=10 minutes (avoid stuck waiting).
-# Two paths, both need margin + not near TP: (a) profit path —
-# profit lock armed + favourable move >=0.4 ATR5 + vote >=4 same
-# direction + M5 trend aligned, layer SL = base lock price;
-# (b) stuck path — age >=10m even if lock not armed / move adverse
-# / trend against (that is exactly the stuck case), layer SL =
-# base SL (same stop level, bounded risk), TP = base TP.
-LAYER_MAX = 1
-LAYER_MOVE_ATR5 = 0.25  # scaled with TP0.5
-LAYER_VOTE_MIN = 4
-LAYER_LOT_FRAC = 0.5
-LAYER_MIN_AGE_SEC = 600
-LAYER_TP_REMAIN_ATR5 = 0.15  # scaled with TP0.5
-LAYER_SL_MIN_DIST_ATR5 = 0.25
+# Next entry (Junes 22 Dec 2026, correcting layering): if a position
+# is still floating >=10 minutes, do NOT layer onto it and do NOT
+# just wait for it — open the NEXT independent entry instead: full
+# lot, direction from the current indicator vote, its own SL/TP/
+# profit-lock/time-exit. Repeat every >=10m from the latest entry
+# while positions remain open, margin permitting. Legacy layer legs
+# already open stay attached to their base position until it closes.
+NEXT_ENTRY_MIN_AGE_SEC = 600
+LAYER_MAX = 0  # no new layering; legacy legs only
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 
 def fetch(url):
@@ -376,18 +370,30 @@ def margin_status(price, lot=None):
         other_sym = "BTCUSDm" if SYMBOL == "XAUUSDm" else "XAUUSDm"
         other_cfg = PAIR_CFG[other_sym]
         try:
-            other_pos = (json.load(open(os.path.join(
-                HERE, other_cfg["state"]))).get("position"))
+            other_st = json.load(open(os.path.join(
+                HERE, other_cfg["state"])))
         except Exception:
-            other_pos = None
-        if other_pos:
-            mt5_syms = {p.get("symbol")
-                        for p in ex.get("positions_detail") or []}
-            if other_sym not in mt5_syms:
-                other_lot = (float(other_pos.get("units") or 0)
-                             / other_cfg["contract"])
-                free -= (other_lot * other_cfg["contract"]
-                         * float(other_pos.get("entry") or 0) * FX / lev)
+            other_st = {}
+        mt5_syms = {p.get("symbol")
+                    for p in ex.get("positions_detail") or []}
+        # Reserve for paper legs MT5 does not hold yet (symbol absent
+        # from the book): other pair (both-pair race) and own pair
+        # (previous next-entries not yet mirrored). When the symbol
+        # is on MT5, free_margin already reflects mirrored legs and
+        # the adapter re-checks margin per leg before opening.
+        for sym, cfg, pst in ((other_sym, other_cfg, other_st),
+                              (SYMBOL, PAIR_CFG.get(SYMBOL, CFG), None)):
+            if sym in mt5_syms:
+                continue
+            if pst is None:
+                try:
+                    pst = json.load(open(os.path.join(HERE, cfg["state"])))
+                except Exception:
+                    pst = {}
+            for pos in all_positions(pst):
+                for leg in position_legs(pos):
+                    free -= (float(leg.get("units") or 0)
+                             * float(leg.get("entry") or 0) * FX / lev)
         return need <= free, need, free
     except Exception:
         return False, None, None
@@ -457,51 +463,39 @@ def leg_pnl(leg, exit_px):
     d = 1 if leg["side"] == "long" else -1
     return ((exit_px - leg["entry"]) * d - SPREAD/2) * leg["units"] * float(leg.get("fx_usdidr") or FX)
 
-def layer_lot(pos):
-    base = float(pos.get("units") or 0) / float(pos.get("contract_size") or CONTRACT)
-    return round(max(0.01, min(0.50, base * LAYER_LOT_FRAC)), 2)
+def all_positions(st):
+    """All open independent entries. Normalizes legacy state:
+    st['positions'] is the list, st['position'] aliases the oldest
+    (dashboard/adapter compat)."""
+    poss = st.get("positions")
+    if not isinstance(poss, list):
+        poss = [st["position"]] if st.get("position") else []
+        st["positions"] = poss
+    elif st.get("position") and st["position"] not in poss:
+        poss.insert(0, st["position"])
+    st["position"] = poss[0] if poss else None
+    return poss
 
-def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts, margin_free_ok):
-    """Layer gate: position floating >=10m. Returns (ok, reason)."""
-    if not pos: return False, "flat"
-    if len(pos.get("layers") or []) >= LAYER_MAX: return False, "max layer"
-    age = now_ts - float(pos["opened"] if pos.get("opened") is not None else now_ts)
-    if age < LAYER_MIN_AGE_SEC: return False, "floating belum 10 menit"
-    d = 1 if pos["side"] == "long" else -1
-    atr5 = float(pos.get("atr5") or 0)
-    if atr5 <= 0: return False, "atr5 invalid"
-    if (pos["tp"] - price) * d < LAYER_TP_REMAIN_ATR5 * atr5: return False, "terlalu dekat TP"
-    if not margin_free_ok: return False, "margin layer tidak cukup"
-    move = (price - pos["entry"]) * d
-    if pos.get("be") and move >= LAYER_MOVE_ATR5 * atr5:
-        if ind_dir != pos["side"] or ind_score * d < LAYER_VOTE_MIN: return False, "vote tidak searah/kuat"
-        if trend != ("up" if d > 0 else "down"): return False, "tren M5 tidak searah"
-        # Profit path: base SL must already lock profit.
-        if (pos["sl"] - pos["entry"]) * d <= 0: return False, "SL belum profit"
-        return True, "profit"
-    # Stuck path: floating >=10m without lock/move — layer at same
-    # base SL level so risk stays bounded; skip if price already
-    # hugging that SL (layer would stop out immediately).
-    if (price - pos["sl"]) * d < LAYER_SL_MIN_DIST_ATR5 * atr5:
-        return False, "terlalu dekat SL dasar"
-    return True, "stuck10m"
+def next_entry_due(st, now_ts):
+    """Flat -> entry now. Positions open -> next entry once the
+    LATEST entry has floated >=10 minutes (Junes 22 Dec 2026:
+    floating >10m, lanjut entry berikutnya saja)."""
+    poss = all_positions(st)
+    if not poss:
+        return True
+    latest = max(float(p.get("opened") or 0) for p in poss)
+    return now_ts - latest >= NEXT_ENTRY_MIN_AGE_SEC
 
-def maybe_add_layer(st, price, ind_dir, ind_score, trend, now_ts, margin_free_ok):
-    pos = st.get("position")
-    ok, why = layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts, margin_free_ok)
-    if not ok: return None
-    d = 1 if pos["side"] == "long" else -1
-    lot = layer_lot(pos)
-    leg = {"symbol": SYMBOL, "contract_size": CONTRACT, "side": pos["side"],
-           "entry": price + d * SPREAD / 2,
-           "sl": pos["lock_px"] if why == "profit" else pos["sl"],
-           "layer_reason": why,
-           "tp": pos["tp"], "units": lot * CONTRACT, "lot": lot,
-           "opened": int(now_ts), "layer": len(pos.get("layers") or []) + 1,
-           "vote_score": ind_score, "fx_usdidr": FX, "atr5": pos.get("atr5"),
-           "opened_iso": datetime.fromtimestamp(now_ts, timezone.utc).isoformat()}
-    pos.setdefault("layers", []).append(leg)
-    return f"layer {leg['layer']} opened {leg['side']} lot {lot:.2f} @ {leg['entry']:.2f} sl {leg['sl']:.2f} tp {leg['tp']:.2f} vote {ind_score:+d}"
+def make_position(side, entry, atr5, vote_score, opened_ts):
+    return {"symbol": SYMBOL, "contract_size": CONTRACT,
+            "side": side, "entry": entry,
+            **w75_levels(entry, 1 if side == "long" else -1, atr5),
+            "units": lot_setting() * CONTRACT, "be": False,
+            "opened": int(opened_ts), "vote_score": vote_score,
+            "fx_usdidr": FX, "layers": [],
+            "opened_iso": datetime.fromtimestamp(
+                opened_ts, timezone.utc).isoformat(),
+            "entry_id": f"{int(opened_ts)}-{side}"}
 
 def entry_market(cs, price, atr_val, detail, trend, ts, path, side, dist, st):
     """Snapshot kondisi market saat entry (observasi Junes 18 Des 2026:
@@ -592,6 +586,7 @@ def load_state():
     if os.path.exists(STATE):
         with open(STATE) as f: return json.load(f)
     return {"equity": 1000.0, "start_equity": 1000.0, "position": None,
+            "positions": [],
             "trades": [], "day": "", "day_start_equity": 1000.0,
             "entries_today": 0, "cooldown_until": 0, "last_bar": 0,
             "started": datetime.now(timezone.utc).isoformat()}
@@ -612,8 +607,11 @@ def trend_at(m5, t, cl):
         return "down"
     return "flat"
 
-def close_position(st, events, exit_px, reason, when_ts):
-    pos = st["position"]
+def close_position(st, events, exit_px, reason, when_ts, pos=None):
+    poss = all_positions(st)
+    pos = pos if pos is not None else (poss[0] if poss else None)
+    if pos is None:
+        return
     pnl = sum(leg_pnl(leg, exit_px) for leg in position_legs(pos))
     st["equity"] += pnl
     st["trades"].append({**pos, "exit": exit_px, "reason": reason,
@@ -621,7 +619,9 @@ def close_position(st, events, exit_px, reason, when_ts):
                          "closed": datetime.fromtimestamp(when_ts, timezone.utc).isoformat()})
     st["cooldown_until"] = when_ts + SL_COOLDOWN_SEC if reason == "SL" else 0
     events.append(f"closed {pos['side']} {reason} pnl {pnl:+.2f}")
-    st["position"] = None
+    if pos in poss:
+        poss.remove(pos)
+    st["position"] = poss[0] if poss else None
 
 def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
             bid=None):
@@ -657,31 +657,31 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     for i in todo:
         t, op, hi, lo, cl = cs[i][:5]  # candle may carry tick_volume as [5]
         bar_end = t + 60
-        pos = st["position"]
-        # --- manage open position on this bar (not the entry bar) ---
-        if pos and bar_end > pos["opened"]:
-            d = 1 if pos["side"] == "long" else -1
-            # A profit lock armed mid-bar (live tick) only governs price
-            # AFTER it armed; this bar's open/low may predate arming and
-            # the live-price check already adjudicated that sequence.
-            # Skip SL replay for a bar that started before arming.
-            lock_predates_bar = (not pos.get("be")
-                                 or pos.get("be_armed_ts") is not None
-                                 and t >= pos["be_armed_ts"])
-            hit_sl = lock_predates_bar and (lo <= pos["sl"] if d > 0
-                                            else hi >= pos["sl"])
-            hit_tp = hi >= pos["tp"] if d > 0 else lo <= pos["tp"]
-            if hit_sl:
-                # Gap through SL fills at the bar open, not at SL price.
-                fill = min(op, pos["sl"]) if d > 0 else max(op, pos["sl"])
-                close_position(st, events, fill, "SL", bar_end); pos = None
-            elif hit_tp:
-                fill = max(op, pos["tp"]) if d > 0 else min(op, pos["tp"])
-                close_position(st, events, fill, "TP", bar_end); pos = None
-            elif bar_end - pos["opened"] >= pos.get("time_exit_sec", 60*60):
-                close_position(st, events, cl, "time", bar_end); pos = None
-            if pos and arm_profit_lock(pos, hi, lo, armed_ts=bar_end):
-                events.append(f"profit lock armed, sl->{pos['sl']:.2f}")
+        # --- manage every open entry on this bar (not entry bar) ---
+        for pos in list(all_positions(st)):
+            if bar_end > pos["opened"]:
+              d = 1 if pos["side"] == "long" else -1
+              # A profit lock armed mid-bar (live tick) only governs price
+              # AFTER it armed; this bar's open/low may predate arming and
+              # the live-price check already adjudicated that sequence.
+              # Skip SL replay for a bar that started before arming.
+              lock_predates_bar = (not pos.get("be")
+                                   or pos.get("be_armed_ts") is not None
+                                   and t >= pos["be_armed_ts"])
+              hit_sl = lock_predates_bar and (lo <= pos["sl"] if d > 0
+                                              else hi >= pos["sl"])
+              hit_tp = hi >= pos["tp"] if d > 0 else lo <= pos["tp"]
+              if hit_sl:
+                  # Gap through SL fills at the bar open, not at SL price.
+                  fill = min(op, pos["sl"]) if d > 0 else max(op, pos["sl"])
+                  close_position(st, events, fill, "SL", bar_end, pos)
+              elif hit_tp:
+                  fill = max(op, pos["tp"]) if d > 0 else min(op, pos["tp"])
+                  close_position(st, events, fill, "TP", bar_end, pos)
+              elif bar_end - pos["opened"] >= pos.get("time_exit_sec", 60*60):
+                  close_position(st, events, cl, "time", bar_end, pos)
+              if pos in all_positions(st) and arm_profit_lock(pos, hi, lo, armed_ts=bar_end):
+                  events.append(f"profit lock armed, sl->{pos['sl']:.2f}")
         # --- entry signal on this bar ---
         if i < 4 or bar_end < now_ts - 12 * 60:
             continue
@@ -696,14 +696,14 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
             sig = "short"
         if i == todo[-1]:
             signal = sig
-        if sig != "none" and not st["position"] and i >= 60:
+        if sig != "none" and next_entry_due(st, bar_end) and i >= 60:
             # M5 as of this bar only: full m5 includes the forming
             # bucket from the future relative to a replayed entry.
             _vd, _vs, _vd_detail = indicator_vote(
                 cs[:i+1], [c for c in m5 if c[0] <= t])
             # Analyze direction first; indicator vote is authoritative.
             sig = _vd
-        if (sig != "none" and not st["position"]
+        if (sig != "none" and next_entry_due(st, bar_end)
                 and a[i] > 0 and bot_enabled() and pair_enabled() and margin_ok(cl) and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
             d = 1 if sig == "long" else -1
             entry = cl + d * SPREAD / 2
@@ -712,35 +712,30 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
             # oz; equity IDR. Junes 17 Dec 2026 "Abaikan risk": floor at
             # 1 oz = demo min lot 0.01, even if above the 0.5% budget,
             # so paper PnL matches the demo position actually opened.
-            units = lot_setting() * CONTRACT  # exactly the web lot setting
-            st["position"] = {"symbol": SYMBOL, "contract_size": CONTRACT,
-                              "side": sig, "entry": entry,
-                              **w75_levels(entry, d, a5),
-                              "units": units, "be": False,
-                              "opened": bar_end, "vote_score": _vs, "fx_usdidr": FX,
-                              "opened_iso": datetime.fromtimestamp(bar_end, timezone.utc).isoformat()}
-            st["position"]["entry_id"] = f"{int(bar_end)}-{sig}"
-            st["position"]["market"] = entry_market(
+            _next = bool(all_positions(st))
+            new_pos = make_position(sig, entry, a5, _vs, bar_end)
+            new_pos["market"] = entry_market(
                 cs[:i+1], entry, a[i], _vd_detail, trend, bar_end,
-                "in_loop", sig, dist, st)
-            record_entry(st["position"])
+                "next_entry_10m" if _next else "in_loop", sig, dist, st)
+            all_positions(st).append(new_pos)
+            st["position"] = all_positions(st)[0]
+            record_entry(new_pos)
             st["entries_today"] += 1
-            events.append(f"opened {sig} @ {entry:.2f} sl {st['position']['sl']:.2f} tp {st['position']['tp']:.2f} w75")
+            events.append(f"opened {'next entry (floating>=10m) ' if _next else ''}{sig} @ {entry:.2f} sl {new_pos['sl']:.2f} tp {new_pos['tp']:.2f} w75")
     if cs:
         st["last_bar"] = cs[-1][0]
     # --- final live-price check (between bars) ---
-    pos = st["position"]
-    if pos:
+    for pos in list(all_positions(st)):
         d = 1 if pos["side"] == "long" else -1
         if (price - pos["sl"]) * d <= 0:
-            close_position(st, events, pos["sl"], "SL", now_ts)
+            close_position(st, events, pos["sl"], "SL", now_ts, pos)
         elif (price - pos["tp"]) * d >= 0:
-            close_position(st, events, pos["tp"], "TP", now_ts)
+            close_position(st, events, pos["tp"], "TP", now_ts, pos)
         elif now_ts - pos["opened"] >= pos.get("time_exit_sec", 60*60):
-            close_position(st, events, price, "time", now_ts)
-        if st["position"] and arm_profit_lock(st["position"], price, price,
+            close_position(st, events, price, "time", now_ts, pos)
+        if pos in all_positions(st) and arm_profit_lock(pos, price, price,
                                               armed_ts=now_ts):
-            events.append(f"profit lock armed, sl->{st['position']['sl']:.2f}")
+            events.append(f"profit lock armed, sl->{pos['sl']:.2f}")
     # --- OPEN ON START (aggressive demo, Junes 17 Dec 2026) ---
     # Whenever bot is START/enabled and flat with fresh data, open a
     # position immediately in the all-indicator vote direction.
@@ -774,39 +769,28 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     st["_indicators"] = ind_detail
     fresh = cs and now_ts - (cs[-1][0] + 60) < 5 * 60 and now_ts - MARKET_TS < 45
     rsi_ok = True  # RSI is analyzed in the vote, not an entry blocker
-    if (not st["position"] and ind_dir in ("long", "short") and bot_enabled() and pair_enabled() and fresh and margin_ok(price) and a_live[-1] > 0 and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
+    if (next_entry_due(st, now_ts) and ind_dir in ("long", "short") and bot_enabled() and pair_enabled() and fresh and margin_ok(price) and a_live[-1] > 0 and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
         d = 1 if ind_dir == "long" else -1
         entry = price + d * SPREAD / 2
         a5 = atr5_of(live_m5, a_live[-1])
         dist = W75_SL_ATR5 * a5
-        units = lot_setting() * CONTRACT
-        st["position"] = {"symbol": SYMBOL, "contract_size": CONTRACT,
-                          "side": ind_dir, "entry": entry,
-                          **w75_levels(entry, d, a5),
-                          "units": units, "be": False,
-                          "opened": int(now_ts),
-                          "opened_iso": datetime.fromtimestamp(now_ts, timezone.utc).isoformat(),
-                          "vote_score": ind_score, "fx_usdidr": FX}
-        st["position"]["entry_id"] = f"{int(now_ts)}-{ind_dir}"
-        st["position"]["market"] = entry_market(
+        _next = bool(all_positions(st))
+        new_pos = make_position(ind_dir, entry, a5, ind_score, now_ts)
+        new_pos["market"] = entry_market(
             live_cs, entry, a_live[-1], ind_detail,
             trend_at(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat",
-            now_ts, "open_on_start", ind_dir, dist, st)
-        record_entry(st["position"])
+            now_ts, "next_entry_10m" if _next else "open_on_start",
+            ind_dir, dist, st)
+        all_positions(st).append(new_pos)
+        st["position"] = all_positions(st)[0]
+        record_entry(new_pos)
         st["entries_today"] += 1
         signal = ind_dir
-        events.append(f"opened {ind_dir} @ {entry:.2f} sl {st['position']['sl']:.2f} tp {st['position']['tp']:.2f} w75 vote {ind_score:+d}")
-    # Layering: one half-lot add-on only under strict gate above.
-    if st["position"] and bot_enabled() and pair_enabled() and fresh:
-        _lot = layer_lot(st["position"])
-        _ev = maybe_add_layer(st, price, ind_dir, ind_score,
-                              trend_at(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat",
-                              now_ts, margin_status(price, _lot)[0])
-        if _ev: events.append(_ev)
+        events.append(f"opened {'next entry (floating>=10m) ' if _next else ''}{ind_dir} @ {entry:.2f} sl {new_pos['sl']:.2f} tp {new_pos['tp']:.2f} w75 vote {ind_score:+d}")
     # Always-open demo: no halt close/entry block. SL/TP/time-exit remain.
-    floating = 0.0
-    if st["position"]:
-        floating = sum(leg_pnl(leg, price) for leg in position_legs(st["position"]))
+    floating = sum(leg_pnl(leg, price)
+                   for pos in all_positions(st)
+                   for leg in position_legs(pos))
     now = datetime.fromtimestamp(now_ts, timezone.utc)
     # Data freshness for display: on weekends the last gold candle can be
     # ~40h old while snapshot time is brand new, so price/RSI/vote looked
@@ -843,7 +827,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         "levels_atr5": {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5},
         "profit_goal": PROFIT_GOAL, "profit_cap_pct": PROFIT_CAP_PCT, "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
-        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": len((st["position"] or {}).get("layers") or []), "layer_max": LAYER_MAX,
+        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC,
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     _sel = pair_selection(); _pair_ok = pair_enabled()
@@ -871,12 +855,12 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                   + (f" — butuh ±Rp{_m_need:,.0f} > free margin Rp{_m_free:,.0f}; entry ditahan sampai margin bebas"
                      if _m_need is not None and _m_free is not None
                      else " — data margin basi/tidak tersedia; entry ditahan")),_m_ok),
-      ("posisi",("Posisi terbuka + %d layer (maks %d, floating >=10m + tren+vote searah)" % (len(st["position"].get("layers") or []), LAYER_MAX)) if st["position"] else "Flat — langsung open posisi run ini",True),
+      ("posisi",("%d posisi terbuka — floating >=10m lanjut entry berikutnya (independen, bukan layering)" % len(all_positions(st))) if all_positions(st) else "Flat — langsung open posisi run ini",True),
       ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
       ("tujuan","Tujuan: profit sebanyak-banyaknya — tanpa cap/halt 20–50%",True),
     ]
     sn["reasons"]=[{"k":k,"label":l,"ok":bool(o)} for k,l,o in reasons]
-    sn["main_reason"]=("Posisi terbuka, menunggu SL/TP" if st["position"]
+    sn["main_reason"]=(f"{len(all_positions(st))} posisi terbuka — entry berikutnya saat entry terakhir floating >=10m" if all_positions(st)
                        else next((l for k,l,o in reasons if not o),
                                  "Flat + START — arah dianalisis, posisi langsung dibuka"))
     st.pop("_indicators", None)
@@ -902,14 +886,14 @@ def main():
     try:
         ex = json.load(open(EXNESS))
         bal = float(ex["balance"])
-        if not st["position"] and st.get("currency") != "IDR":
+        if not all_positions(st) and st.get("currency") != "IDR":
             st["archived_trades"] = st.get("trades", [])
             st["trades"] = []; st["entries_today"] = 0
             st["equity"] = st["start_equity"] = st["day_start_equity"] = bal
             st["currency"] = "IDR"; st["rebased_at"] = now.isoformat()
-        elif not st["position"] and abs(bal - st["start_equity"]) > 0.01 and not st["trades"]:
+        elif not all_positions(st) and abs(bal - st["start_equity"]) > 0.01 and not st["trades"]:
             st["equity"] = st["start_equity"] = st["day_start_equity"] = bal
-        elif not st["position"] and not ex.get("positions_detail"):
+        elif not all_positions(st) and not ex.get("positions_detail"):
             # Paper PnL drifts from MT5 fills/spread; anchor to real
             # demo balance only when ALL pairs are flat on MT5. Old
             # check looked at this symbol only, so in BOTH mode a flat
@@ -967,6 +951,7 @@ def main():
                       "equity_idr": round(st["equity"]),
                       "floating_idr": round(floating),
                       "position": st["position"]["side"] if st["position"] else None,
+                      "positions_open": len(all_positions(st)),
                       "trades": len(st["trades"]), "events": events,
                       "trend": st["snapshot"]["trend"], "rsi": st["snapshot"]["rsi"]}))
 

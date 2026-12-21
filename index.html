@@ -1066,12 +1066,12 @@ function renderExness(x,force){try{
   const dd3=posDistances(pos.price_current,pos);$('pos-dist').textContent=dd3[0]+' / '+dd3[1];
   const opened=pos.time_open?new Date(pos.time_open*1000):null;
   $('pos-opened').textContent=opened?(opened.toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+ageText((Date.now()-opened)/1000)):'—';
-  // Every leg (base + layer) with its own SL/TP: the card above shows
-  // only the first leg, so a layer looked like it had no TP/SL.
+  // Every entry (independent, floating>=10m -> next entry) + legacy
+  // layer with its own SL/TP; card above shows only the first.
   $('pos-legs').innerHTML=poss.filter(pp=>pp.symbol===pos.symbol).map(pp=>{
    const dec=pp.symbol==='BTCUSDm'?2:3;
    const isLayer=/-L\d+$/.test(pp.comment||'');
-   return '<div class="sub" style="padding:6px 0;border-top:1px solid rgba(255,255,255,.08)"><b>'+(isLayer?'Layer':'Dasar')+'</b> <span class="'+(pp.type==='BUY'?'pos':'neg')+'">'+esc(pp.type)+'</span> '+fmt(pp.volume,2)+' lot @ '+fmt(pp.price_open,dec)
+   return '<div class="sub" style="padding:6px 0;border-top:1px solid rgba(255,255,255,.08)"><b>'+(isLayer?'Layer lama':'Entry')+'</b> <span class="'+(pp.type==='BUY'?'pos':'neg')+'">'+esc(pp.type)+'</span> '+fmt(pp.volume,2)+' lot @ '+fmt(pp.price_open,dec)
    +' · SL <b class="neg">'+(pp.sl?fmt(pp.sl,dec):'— BELUM TERPASANG')+'</b> · TP <b class="pos">'+(pp.tp?fmt(pp.tp,dec):'— BELUM TERPASANG')+'</b>'
    +' · floating <b class="'+(pp.profit>=0?'pos':'neg')+'">'+signedRp(pp.profit)+'</b></div>';}).join('');
  }else{

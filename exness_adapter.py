@@ -528,7 +528,8 @@ def write_status(c, result):
             snap = dict(st.get("snapshot") or {})
             snap.pop("candles", None)
             out = {k: st.get(k) for k in
-                   ("equity", "position", "entries_today", "day")}
+                   ("equity", "position", "positions",
+                    "entries_today", "day")}
             out["snapshot"] = snap
             return out
         import mqtt_control
@@ -569,6 +570,34 @@ def feed(c, symbol=None, market_file=None):
             "balance": data["balance"], "bars_1m": len(m1)}
 
 
+def paper_positions(st):
+    poss = st.get("positions")
+    if not isinstance(poss, list):
+        poss = [st["position"]] if st.get("position") else []
+    elif st.get("position") and st["position"] not in poss:
+        poss = [st["position"]] + poss
+    return poss
+
+def paper_legs(st, prefix="GS-"):
+    """(position, leg, tag, is_base) for every independent entry,
+    plus legacy layer legs still attached to their base position.
+    Tag GS-<opened> per entry (compat with live MT5 comments);
+    duplicate opened seconds get a suffix so tags stay unique."""
+    out = []
+    seen = {}
+    for pos in paper_positions(st):
+        tag = f"{prefix}{int(pos['opened'])}"
+        if tag in seen:
+            seen[tag] += 1
+            tag = f"{tag}-{seen[tag]}"
+        else:
+            seen[tag] = 1
+        out.append((pos, pos, tag, True))
+        for i, leg in enumerate(pos.get("layers") or []):
+            out.append((pos, leg,
+                        f"{tag}-L{leg.get('layer', i + 1)}", False))
+    return out
+
 def sync(c, symbol=None, state_file=None, prefix="GS-"):
     symbol = symbol or SYMBOL
     state_path = os.path.join(HERE, state_file) if state_file else STATE
@@ -576,7 +605,8 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
         return {"mode": "sync-blocked", "reason": "EXNESS_LIVE_ORDERS != 1"}
     with open(state_path) as f:
         st = json.load(f)
-    paper = st.get("position")
+    papers = paper_positions(st)
+    paper = papers[0] if papers else None
     # Refresh the position book from the server before deciding: the
     # book is seeded at login and kept by push frames, which are missed
     # while feed/bot run — a stale book makes sync open a duplicate.
@@ -586,13 +616,13 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
         pass
     real = [p for p in c.get_positions() if getattr(p, "symbol", "") == symbol]
     gs = [p for p in real if str(getattr(p, "comment", "")).startswith(prefix)]
-    tag = f"{prefix}{int(paper['opened'])}" if paper else None
-    # Layering (21 Dec 2026): base leg + max 1 layer leg, each mirrored
-    # with its own tag GS-<opened> / GS-<opened>-L1. Anything else on
-    # this symbol is stale and closed (anti-duplicate, 17 Dec rule).
-    legs = ([paper] + list(paper.get("layers") or [])) if paper else []
-    leg_tags = [tag] + [f"{tag}-L{leg.get('layer', i+1)}"
-                        for i, leg in enumerate(legs[1:])]
+    # Next-entry (22 Dec 2026): every independent entry mirrored
+    # with its own tag GS-<opened>; legacy layer legs GS-<opened>-L1.
+    # Anything else on this symbol is stale and closed
+    # (anti-duplicate, 17 Dec rule).
+    leg_rows = paper_legs(st, prefix)
+    legs = [leg for _, leg, _, _ in leg_rows]
+    leg_tags = [tag for _, _, tag, _ in leg_rows]
     matched = {}  # tag -> real position
     for lt, leg in zip(leg_tags, legs):
         m = [p for p in gs if p.comment == lt and p not in matched.values()]
@@ -666,92 +696,96 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
     if paper and len(matched) < len(legs) and stale_failed:
         events.append("skip open: stale position still open (anti-duplicate)")
     elif paper and len(matched) < len(legs):
-        # If MT5 already closed this exact trade (SL/TP hit there first),
-        # reopening it would resurrect a dead trade. Check deal history.
-        closed_tag = False
-        out_deals = []
+        # If MT5 already closed a missing entry (SL/TP hit there
+        # first), reopening it would resurrect a dead trade. Check
+        # deal history per entry; close only that paper position.
+        tick = capture_tick(c, wait=1.0, symbol=symbol)
+        hist_raw = []
         try:
             hist = fetch_history(c)
-            raw = hist[0] if isinstance(hist, tuple) else (hist or [])
-            # OUT deals carry '[sl ...]'/'[tp ...]' comments, not the
-            # GS tag — match by position_id of the tagged IN deal.
-            tagged_ids = {d.position_id for d in raw
-                          if getattr(d, "comment", "") == tag
-                          and getattr(d, "symbol", symbol) == symbol
-                          and getattr(d, "entry", "") == "IN"}
-            out_deals = [d for d in raw
-                         if getattr(d, "entry", "") == "OUT"
-                         and d.position_id in tagged_ids]
-            closed_tag = bool(out_deals)
+            hist_raw = hist[0] if isinstance(hist, tuple) else (hist or [])
         except Exception:
             pass
-        tick = capture_tick(c, wait=1.0, symbol=symbol)
-        beyond = False
-        if tick:
-            mid = (tick["bid"] + tick["ask"]) / 2
-            beyond = (mid <= paper["sl"] or mid >= paper["tp"]) if paper["side"] == "long" \
-                else (mid >= paper["sl"] or mid <= paper["tp"])
-        if closed_tag:
-            # MT5 closed it first (SL/TP/stop-out there) but paper still
-            # thinks it is open: anti-resurrect alone deadlocks the bot —
-            # paper never opens a new trade until its own SL/TP/time-exit
-            # (17 Dec 21:17-21:28 WIB, SELL closed on MT5, bot flat-out
-            # stopped opening). Close the paper position at the real MT5
-            # exit so the next bot run opens a fresh analysed position.
-            vol = sum(d.volume for d in out_deals) or 1
-            exit_px = sum(d.price * d.volume for d in out_deals) / vol
-            pnl = round(sum(d.profit for d in out_deals), 2)
-            comment = str(getattr(out_deals[-1], "comment", "") or "")
-            reason = ("SL" if "[sl" in comment else
-                      "TP" if "[tp" in comment else "MT5-closed")
-            trade = dict(paper)
+        closed_any = False
+        for pos, leg, tag, is_base in leg_rows:
+            if not is_base or tag in matched:
+                continue
+            pos_tags = [t for pp, _, t, _ in leg_rows if pp is pos]
+            # OUT deals carry '[sl ...]'/'[tp ...]' comments, not the
+            # GS tag — match by position_id of the tagged IN deal.
+            tagged_ids = {d.position_id for d in hist_raw
+                          if getattr(d, "comment", "") in pos_tags
+                          and getattr(d, "symbol", symbol) == symbol
+                          and getattr(d, "entry", "") == "IN"}
+            out_deals = [d for d in hist_raw
+                         if getattr(d, "entry", "") == "OUT"
+                         and d.position_id in tagged_ids]
+            base_ids = {d.position_id for d in hist_raw
+                        if getattr(d, "comment", "") == tag
+                        and getattr(d, "symbol", symbol) == symbol
+                        and getattr(d, "entry", "") == "IN"}
+            base_out = [d for d in out_deals if d.position_id in base_ids]
+            beyond = False
+            if tick:
+                mid = (tick["bid"] + tick["ask"]) / 2
+                beyond = (mid <= pos["sl"] or mid >= pos["tp"]) if pos["side"] == "long" \
+                    else (mid >= pos["sl"] or mid <= pos["tp"])
+            if base_out:
+                vol = sum(d.volume for d in base_out) or 1
+                exit_px = sum(d.price * d.volume for d in base_out) / vol
+                pnl = round(sum(d.profit for d in out_deals), 2)
+                comment = str(getattr(base_out[-1], "comment", "") or "")
+                reason = ("SL" if "[sl" in comment else
+                          "TP" if "[tp" in comment else "MT5-closed")
+                closed_ts = base_out[-1].time
+            elif beyond:
+                # Paper thinks it is open, MT5 flat for this entry,
+                # price already through SL/TP: close paper at the
+                # crossed level (all its legs) instead of deadlock.
+                d = 1 if pos["side"] == "long" else -1
+                mid = (tick["bid"] + tick["ask"]) / 2
+                hit_tp = (mid >= pos["tp"]) if d > 0 else (mid <= pos["tp"])
+                exit_px = pos["tp"] if hit_tp else pos["sl"]
+                reason = "TP" if hit_tp else "SL"
+                fx = float(pos.get("fx_usdidr") or st.get("fx_usdidr") or 16700)
+                pnl = round(sum(((exit_px - lg["entry"]) * d)
+                                * lg["units"] * fx
+                                for lg in [pos] + list(pos.get("layers") or [])), 2)
+                closed_ts = time.time()
+            else:
+                continue
+            trade = dict(pos)
             trade.update({"exit": exit_px, "reason": reason, "pnl": pnl,
                           "closed": time.strftime(
                               "%Y-%m-%dT%H:%M:%S+00:00",
-                              time.gmtime(out_deals[-1].time))})
+                              time.gmtime(closed_ts))})
             st["trades"] = (st.get("trades") or []) + [trade]
             st["equity"] = round(st.get("equity", 0) + pnl, 2)
-            st["position"] = None
+            papers = [pp for pp in papers if pp is not pos]
+            closed_any = True
+            events.append(
+                f"MT5/paper closed {tag} ({reason} @ {exit_px:.3f}, "
+                f"pnl Rp{pnl:,.0f}); entry berikutnya jalan terus "
+                f"(anti-resurrect)")
+        if closed_any:
+            st["positions"] = papers
+            st["position"] = papers[0] if papers else None
             tmp = state_path + ".tmp"
             with open(tmp, "w") as f:
                 json.dump(st, f)
             os.replace(tmp, state_path)
-            events.append(
-                f"MT5 already closed {tag} ({reason} @ {exit_px:.3f}, "
-                f"pnl Rp{pnl:,.0f}); paper closed to match, "
-                f"bot opens fresh next run (anti-resurrect)")
             return {"mode": "sync-live-demo", "events": events,
-                    "paper_position": None, "real_positions": len(real)}
-        if beyond:
-            # Deadlock fix: paper thinks it is open, MT5 flat, price
-            # already through SL/TP. Close paper at the crossed level
-            # so the next run opens a fresh analysed position.
-            d = 1 if paper["side"] == "long" else -1
-            mid = (tick["bid"] + tick["ask"]) / 2
-            hit_tp = (mid >= paper["tp"]) if d > 0 else (mid <= paper["tp"])
-            exit_px = paper["tp"] if hit_tp else paper["sl"]
-            fx = float(paper.get("fx_usdidr") or st.get("fx_usdidr") or 16700)
-            pnl = round(((exit_px - paper["entry"]) * d) * paper["units"] * fx, 2)
-            trade = dict(paper)
-            trade.update({"exit": exit_px, "reason": "TP" if hit_tp else "SL",
-                          "pnl": pnl,
-                          "closed": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())})
-            st["trades"] = (st.get("trades") or []) + [trade]
-            st["equity"] = round(st.get("equity", 0) + pnl, 2)
-            st["position"] = None
-            tmp = state_path + ".tmp"
-            with open(tmp, "w") as fh:
-                json.dump(st, fh)
-            os.replace(tmp, state_path)
-            events.append(f"price beyond SL/TP; paper closed {trade['reason']} @ {exit_px:.2f} pnl Rp{pnl:,.0f}, fresh entry next run")
-            return {"mode": "sync-live-demo", "events": events,
-                    "paper_position": None, "real_positions": len(real)}
-        # Open each missing leg (base and/or layer) at its own lot.
+                    "paper_position": papers[0]["side"] if papers else None,
+                    "paper_positions": len(papers),
+                    "real_positions": len(real)}
+        # Open each missing leg (entry and/or legacy layer).
         budget = st["equity"] * RISK_PCT
         if not tick:
             events.append("skip open: no MT5 tick to validate SL/TP")
             return {"mode": "sync-live-demo", "events": events,
-                    "paper_position": paper["side"], "real_positions": len(real)}
+                    "paper_position": paper["side"],
+                    "paper_positions": len(papers),
+                    "real_positions": len(real)}
         for lt, leg in zip(leg_tags, legs):
             if lt in matched:
                 continue
@@ -827,6 +861,7 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                           "position(s) closed")
     return {"mode": "sync-live-demo", "events": events,
             "paper_position": paper["side"] if paper else None,
+            "paper_positions": len(papers),
             "real_positions": len(real)}
 
 
