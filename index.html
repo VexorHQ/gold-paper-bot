@@ -457,6 +457,8 @@ body[data-dir="l"] .page.active{animation:pageSlideL .38s cubic-bezier(.22,1,.36
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 .hero .sym,.hero .price{position:relative;z-index:5}.hero .orb{opacity:.82}
 @media(max-width:760px){.hero .orb{right:6px;top:2px;width:74px;height:74px}.hero .ring{right:-8px;top:0;width:104px;height:104px}.hero .ring.r2{right:2px;top:-6px;width:88px;height:88px}.hero .scene3d{overflow:hidden}}
+html,body{overflow-x:clip}main{perspective:none}.hero{perspective:900px}.vote-row .vn{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}.lot-preset.on{outline:2px solid var(--gold);background:rgba(240,199,94,.18)!important}
+@media(min-width:761px){.grid>.card:last-child{grid-column:span 2}.chips{grid-template-columns:repeat(5,minmax(0,1fr))}}
 </style></head><body><div class="layout">
 <aside><div class="logo">Gold <span>Scalper</span></div>
 <nav class="nav">
@@ -475,7 +477,8 @@ body[data-dir="l"] .page.active{animation:pageSlideL .38s cubic-bezier(.22,1,.36
 <div class="sub" style="margin-top:4px">Di Safari: ketuk tombol <b>Bagikan</b> (kotak + panah ke atas) → <b>Tambahkan ke Layar Utama</b> → <b>Tambah</b>. Sesudah itu Gold Scalper terbuka layar penuh seperti aplikasi, data tetap realtime dari MT5.</div>
 <button class="btn start" id="pwaHintClose" style="min-height:44px;margin-top:10px">Mengerti</button></div>
 <section class="page active" data-page="harga" aria-label="Harga">
-<div class="pagehead"><h2>Harga &amp; Posisi</h2><span class="sub">Live MT5</span></div>
+<div class="pagehead"><h2>Harga &amp; Posisi</h2><span class="sub" id="live-badge">Memuat…</span></div>
+<div class="card" id="data-banner" hidden style="margin:0 0 12px;border-color:#ffb224"><b class="bad">Data tidak terhubung / basi</b><div class="sub" id="data-banner-txt" style="margin:4px 0 10px">Menunggu data MT5 pertama…</div><button class="btn start" id="btn-retry" type="button" style="min-height:44px">Coba lagi sekarang</button></div>
 <div class="controls">
 <button class="btn start" id="btn-start" type="button">▶ START BOT</button>
 <button class="btn stop" id="btn-stop" type="button">■ STOP BOT</button>
@@ -578,7 +581,7 @@ body[data-dir="l"] .page.active{animation:pageSlideL .38s cubic-bezier(.22,1,.36
 </div></div>
 <div class="card" style="margin:0 0 12px"><h2>Akun (gabungan)</h2>
 <div class="mrows">
-<div class="mrow"><span class="k">Dari modal Rp5.000.000</span><span class="v" id="st-dd">—</span></div>
+<div class="mrow"><span class="k">Equity vs modal awal Rp5jt*</span><span class="v" id="st-dd">—</span></div>
 <div class="mrow"><span class="k">Margin level</span><span class="v" id="st-margin">—</span></div>
 </div><div class="acc-mbar" id="st-margin-bar"><i style="width:0%"></i></div></div>
 <div class="card" id="exness" style="margin:0 0 12px"><h2>Demo Exness MT5</h2>
@@ -683,7 +686,7 @@ body[data-dir="l"] .page.active{animation:pageSlideL .38s cubic-bezier(.22,1,.36
 </nav>
 <script>
 const $=id=>document.getElementById(id);
-const fmt=(n,d=2)=>n==null||n===''||!isFinite(Number(n))?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const fmt=(n,d=2)=>n==null||n===''||!isFinite(Number(n))?'—':Number(n).toLocaleString('id-ID',{minimumFractionDigits:d,maximumFractionDigits:d});
 const num=v=>v==null||v===''||!isFinite(Number(v))?null:Number(v);
 let pairSel='both';try{pairSel=localStorage.getItem('gs_pair')||'both'}catch(e){} try{const qp=new URLSearchParams(location.search).get('pair');if(['xau','btc','both'].includes(qp))pairSel=qp;}catch(e){} if(!['xau','btc','both'].includes(pairSel))pairSel='both';
 let btcBid=null,btcAsk=null,lastStateBtc=null,tickDelta={XAUUSDm:0,BTCUSDm:0};
@@ -702,8 +705,8 @@ let histDeals=[],histPage=0,histFilter='all',histPairFilter='all';const HIST_PER
 const viewSym=()=>pairSel==='both'?(viewSel==='btc'?'BTCUSDm':'XAUUSDm'):(pairSel==='btc'?'BTCUSDm':'XAUUSDm');
 const contractOf=sym=>sym==='BTCUSDm'?1:100;
 function ageText(sec){if(sec==null||!isFinite(sec))return'—';sec=Math.max(0,Math.round(sec));return sec>=3600?Math.floor(sec/3600)+' jam '+Math.floor(sec%3600/60)+' mnt':sec>=60?Math.floor(sec/60)+' mnt '+(sec%60)+' dtk':sec+' dtk';}
-function snapAgeSec(sn){if(!sn)return null;if(sn.data_age_sec!=null)return sn.data_age_sec;const c=sn.candles&&sn.candles[sn.candles.length-1];return c?Math.max(0,Date.now()/1000-(c[0]+60)):null;}
-function snapStale(sn){if(!sn)return false;if(typeof sn.market_fresh==='boolean')return!sn.market_fresh;const a=snapAgeSec(sn);return a!=null&&a>=300;}
+function snapAgeSec(sn){if(!sn)return null;let a=sn.data_age_sec!=null?Number(sn.data_age_sec):null;if(sn.time){const t=Date.parse(sn.time);if(t)a=Math.max(a||0,Math.max(0,(Date.now()-t)/1000));}if(a!=null)return a;const c=sn.candles&&sn.candles[sn.candles.length-1];return c?Math.max(0,Date.now()/1000-(c[0]+60)):null;}
+function snapStale(sn){if(!sn)return false;const a=snapAgeSec(sn);if(a!=null&&a>=180)return true;if(typeof sn.market_fresh==='boolean')return!sn.market_fresh;return a!=null&&a>=300;}
 function drawSpark(){const c=$('spark');if(!c||tickHist.length<2)return;const dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;if(!w)return;c.width=w*dpr;c.height=h*dpr;const x=c.getContext('2d');x.scale(dpr,dpr);const lo=Math.min(...tickHist),hi=Math.max(...tickHist),rg=(hi-lo)||1;const up=tickHist[tickHist.length-1]>=tickHist[0];x.beginPath();tickHist.forEach((v,i)=>{const px=i/(tickHist.length-1)*w,py=h-4-((v-lo)/rg)*(h-10);i?x.lineTo(px,py):x.moveTo(px,py)});x.strokeStyle=up?'#32d583':'#ff5c5c';x.lineWidth=2;x.lineJoin='round';x.stroke();x.lineTo(w,h);x.lineTo(0,h);x.closePath();x.fillStyle=up?'rgba(50,213,131,.12)':'rgba(255,92,92,.12)';x.fill();}
 function histTime(t){return t?new Date(t*1000).toLocaleString('id-ID',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Jakarta'}):'—';}
 const fmtRp=n=>n==null||n===''||!isFinite(Number(n))?'—':Number(n).toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -747,7 +750,7 @@ function renderAccount(x){
  const vst=(viewSym()==='BTCUSDm'?lastStateBtc:lastState);
  if(!(x.ticks&&x.ticks[viewSym()])&&Date.now()-tickAt>5000&&vst&&vst.snapshot&&vst.snapshot.price){const sp=vst.snapshot.price,dec=viewSym()==='BTCUSDm'?2:3;lastBid=sp;lastAsk=sp;$('price').textContent=fmt(sp,dec);$('chip-bid').textContent=fmt(sp,dec);$('chip-ask').textContent='—';$('chip-spread').textContent='—';prevShownBid=sp;}
  const poss=Array.isArray(x.positions_detail)?x.positions_detail.filter(pp=>pp&&typeof pp==='object'):[];
- if($('acc-poscount'))$('acc-poscount').textContent=poss.length?poss.length+' posisi terbuka di MT5 — floating persis akun demo':'Tidak ada posisi terbuka di MT5';
+ if($('acc-poscount'))$('acc-poscount').textContent=x.equity==null?'Data akun MT5 tidak tersedia':poss.length?poss.length+' leg terbuka di MT5 — floating persis akun demo':'Tidak ada posisi terbuka di MT5';
  if($('acc-positions'))$('acc-positions').innerHTML=poss.map(pp=>{
   const btc=pp.symbol==='BTCUSDm';
   const isLayer=/-L\d+$/.test(pp.comment||'');return '<div class="acc-pos"><div class="acc-pair'+(btc?' btc':'')+'">'+(btc?'BTC':'EMAS')+'</div>'
@@ -874,7 +877,7 @@ function renderStatus(){
  const tickStale=!tickAt||Date.now()-tickAt>5000;
  const vsn=(viewSym()==='BTCUSDm'?lastStateBtc:lastState)||{};
  const vStale=snapStale(vsn.snapshot);
- $('price').style.opacity=(tickStale||vStale)?'0.45':'1';
+ $('price').style.opacity=(tickStale||vStale)?'0.75':'1';
  $('updated').innerHTML='<span class="tickdot" style="background:'+((tickStale||vStale)?'#ff5c5c':'#32d583')+'"></span>Harga MT5 Exness '+viewSym()+' · bid '+fmt(lastBid,viewSym()==='BTCUSDm'?2:3)+' · ask '+fmt(lastAsk,viewSym()==='BTCUSDm'?2:3)+
  (vStale?' · <b class="bad">PASAR TUTUP / DATA BASI</b> — candle terakhir '+ageText(snapAgeSec(vsn.snapshot))+' lalu, harga di atas harga terakhir sebelum tutup, bukan live'
   :tickAt?' · tick #'+tickCount+' · '+Math.max(0,Math.round((Date.now()-tickAt)/100)/10)+' dtk lalu'+((Date.now()-tickAt)>5000?' — MENYAMBUNG ULANG…':''):' · menghubungkan tick MT5…')+
@@ -886,6 +889,11 @@ function renderStatus(){
   $('ex-sync').textContent=new Date(lastEx.last_sync).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+a+' dtk'+(a>30?' — BASI':'');
   const pill=$('acc-pill');if(pill)pill.classList.toggle('on',!!lastEx.connected&&a<=30);
   if($('acc-status'))$('acc-status').textContent=!lastEx.connected?'Tidak terhubung':a>30?'Terhubung · data basi '+a+' dtk':'Terhubung';}
+ const lb=$('live-badge');const syncAge=lastEx&&lastEx.last_sync?Math.max(0,(Date.now()-Date.parse(lastEx.last_sync))/1000):null;
+ if(lb)lb.textContent=!lastEx?'Memuat…':(tickStale||syncAge==null||syncAge>30)?'BASI / OFFLINE':'Live MT5';
+ const bn=$('data-banner');
+ if(bn){const show=!lastEx||syncAge==null||syncAge>60;bn.hidden=!show;
+  if(show)$('data-banner-txt').textContent=!lastEx?'Belum ada data MT5 yang berhasil dimuat. Periksa koneksi, lalu coba lagi.':'Data MT5 terakhir '+ageText(syncAge)+' lalu — angka di bawah bisa basi.';}
  const bt=tickState.BTCUSDm;
  if(bt.at&&Date.now()-bt.at>5000&&btcBid!=null)$('btc-sub').textContent='Tick BTCUSDm terakhir '+ageText((Date.now()-bt.at)/1000)+' lalu — MENYAMBUNG ULANG, harga di atas bukan live';
  const po=$('pos-opened');if(po&&po.dataset.opened){const op=+po.dataset.opened;po.textContent=new Date(op*1000).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+ageText(Date.now()/1000-op);}
@@ -900,7 +908,7 @@ function updateAccountLiveFromTicks(){
  const x=lastEx;if(!x||x.equity==null)return;
  const delta=(tickDelta.XAUUSDm||0)+(tickDelta.BTCUSDm||0);
  const profit=(x.profit||0)+delta,equity=x.equity+delta;
- $('equity').textContent='Rp'+fmtRp(equity);$('equity').className='v '+(profit>=0?'pos':'neg');
+ $('equity').textContent='Rp'+fmtRp(equity);$('equity').className='v';
  $('daypnl').textContent=signedRp(profit);$('daypnl').className='v '+(profit>=0?'pos':'neg');
  $('ex-balance').textContent=fmt(x.balance,2)+' / '+fmt(equity,2)+' '+(x.currency||'');
  renderAccountLive(equity,profit,x.margin);
@@ -1073,7 +1081,7 @@ function syncControlFromSnapshot(sn){
  if(num(sn.lot_setting)!=null){
   const lot=Number(sn.lot_setting);
   if(pendingLot&&Math.abs(lot-pendingLot.lot)<0.001)pendingLot=null;
-  if(!pendingLot&&document.activeElement!==$('lot-input')){$('lot-input').value=lot.toFixed(2);$('lot-status').innerHTML='<span class="ok">● Lot aktif '+lot.toFixed(2)+'</span> · dipakai entry berikutnya';}
+  if(!pendingLot&&document.activeElement!==$('lot-input')){$('lot-input').value=lot.toFixed(2);$('lot-status').innerHTML='<span class="ok">● Lot aktif '+lot.toFixed(2).replace('.',',')+'</span> · dipakai entry berikutnya';}document.querySelectorAll('.lot-preset').forEach(x=>x.classList.toggle('on',Math.abs(Number(x.dataset.lot)-lot)<0.001));
  }
 }
 function renderState(s){try{if(!s||typeof s!=='object')return;const sn=s.snapshot&&typeof s.snapshot==='object'?s.snapshot:{};
@@ -1096,12 +1104,12 @@ function renderExness(x,force){try{
  if(syncMs>lastSyncMs){lastSyncMs=syncMs;lastSeq=seq;}else if(seq>lastSeq)lastSeq=seq;
  lastEx=x;
  tickDelta={XAUUSDm:0,BTCUSDm:0}; // deltas are vs THIS snapshot
- $('ex-status').innerHTML=x.connected?'<span class="ok">● Terhubung</span> · '+esc(x.server)+' · '+esc(x.symbol):'<span class="bad">Tidak terhubung</span> · '+esc(x.server);
+ $('ex-status').innerHTML=(x.connected?'<span class="ok">● Terhubung</span> · '+esc(x.server)+' · '+esc(x.symbol):'<span class="bad">Tidak terhubung</span> · '+esc(x.server))+(x.sync_error?' · <span class="bad">sync error: '+esc(x.sync_error)+'</span>':'');
  renderAccount(x);
  const cur=x.currency||'';
  $('ex-balance').textContent=fmt(x.balance,2)+' / '+fmt(x.equity,2)+' '+cur;
  $('ex-margin').textContent=fmt(x.margin,2)+' / '+fmt(x.free_margin,2)+' '+cur;
- $('equity').textContent='Rp'+fmtRp(x.equity);$('equity').className='v '+((x.profit||0)>=0?'pos':'neg');
+ $('equity').textContent='Rp'+fmtRp(x.equity);$('equity').className='v';
  $('daypnl').textContent=signedRp(x.profit||0);$('daypnl').className='v '+((x.profit||0)>=0?'pos':'neg');
  const vTick=x.ticks&&x.ticks[viewSym()];
  if(vTick&&Date.now()-tickState[viewSym()].at>5000){const dec=viewSym()==='BTCUSDm'?2:3;lastBid=vTick.bid;lastAsk=vTick.ask;$('chip-bid').textContent=fmt(vTick.bid,dec);$('chip-ask').textContent=fmt(vTick.ask,dec);$('chip-spread').textContent=fmt(vTick.ask-vTick.bid,dec);
@@ -1111,10 +1119,10 @@ function renderExness(x,force){try{
  const poss=x.positions_detail||[];
  const pos=poss.find(pp=>pp.symbol===viewSym())||poss[0];
  renderBtcPos();
- if(x.ticks&&x.ticks.BTCUSDm&&btcBid==null)applyTick({...x.ticks.BTCUSDm,symbol:'BTCUSDm'},true);
+ if(x.ticks&&x.ticks.BTCUSDm&&(!tickState.BTCUSDm.at||Date.now()-tickState.BTCUSDm.at>5000)){applyTick({...x.ticks.BTCUSDm,symbol:'BTCUSDm'},true);$('btc-sub').textContent='Harga BTCUSDm dari snapshot MT5 · tick stream menyambung ulang';}
  if(x.ticks&&x.ticks.XAUUSDm&&!tickState.XAUUSDm.last)applyTick({...x.ticks.XAUUSDm,symbol:'XAUUSDm'},true);
  if(pos){
-  $('q-pos').textContent=poss.length+' leg: '+poss.map(pp=>pp.symbol+' '+pp.type+' '+fmt(pp.volume,2)+' @ '+fmt(pp.price_open,pp.symbol==='BTCUSDm'?2:3)).join(' · ');
+  const nLayer=poss.filter(pp=>/-L\d+$/.test(pp.comment||'')).length;$('q-pos').textContent=poss.length+' leg MT5 · '+(poss.length-nLayer)+' entry + '+nLayer+' layer · floating '+signedRp(poss.reduce((a,pp)=>a+(num(pp.profit)||0),0));
   const pdec=pos.symbol==='BTCUSDm'?2:3;
   $('position').innerHTML='<span class="'+(pos.type==='BUY'?'pos':'neg')+'">'+esc(pos.type)+'</span> '+esc(pos.symbol)+' · #'+esc(pos.ticket)+(pos.symbol!==viewSym()?' · posisi pair lain (tampilan '+viewSym()+')':'');
   $('pos-entry').textContent=fmt(pos.price_open,pdec);
@@ -1233,13 +1241,14 @@ async function setLot(lot){
   setTimeout(()=>{if(pendingLot===tokL){pendingLot=null;$('lot-status').innerHTML='<span class="bad">Konfirmasi lot belum tiba — cek lot aktif di snapshot.</span>';}},90000);}
  else $('lot-status').innerHTML='<span class="bad">Gagal kirim lot, coba lagi.</span>';
 }
-document.querySelectorAll('.lot-preset').forEach(b=>b.onclick=()=>setLot(b.dataset.lot));
+document.querySelectorAll('.lot-preset').forEach(b=>b.onclick=()=>{$('lot-input').value=Number(b.dataset.lot).toFixed(2);document.querySelectorAll('.lot-preset').forEach(x=>x.classList.toggle('on',x===b));$('lot-status').textContent='Preset '+String(b.dataset.lot).replace('.',',')+' dipilih — tekan SET LOT untuk mengirim.';});
 $('btn-lot').onclick=()=>setLot($('lot-input').value);
 $('lot-input').addEventListener('keydown',e=>{if(e.key==='Enter')setLot($('lot-input').value)});
 document.querySelectorAll('#hist-pair-filters button').forEach(b=>{b.setAttribute('aria-pressed',b.classList.contains('on'));b.onclick=()=>{histPairFilter=b.dataset.p;histPage=0;document.querySelectorAll('#hist-pair-filters button').forEach(x=>{x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',x===b)});renderHistory();};});
 document.querySelectorAll('#hist-filters button').forEach(b=>{b.setAttribute('aria-pressed',b.classList.contains('on'));b.onclick=()=>{histFilter=b.dataset.f;histPage=0;document.querySelectorAll('#hist-filters button').forEach(x=>{x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',x===b)});renderHistory();};});
 $('hist-prev').onclick=()=>{histPage--;renderHistory()};
 $('hist-next').onclick=()=>{histPage++;renderHistory()};
+if($('btn-retry'))$('btn-retry').onclick=()=>{mqttEnsure();lastDashAt=0;lastFetchAt=0;fresh();};
 $('btn-start').onclick=()=>setBot(true);
 $('btn-stop').onclick=()=>setBot(false);
 // Direct stream from the bot: retained MQTT dashboard payload, pushed
@@ -1365,7 +1374,8 @@ fresh();setInterval(fresh,60000);
   var PAGES=['harga','statistik','indikator','riwayat','akun'];
   function current(){
     var h=(location.hash||'').replace('#','');
-    return PAGES.indexOf(h)>=0?h:'harga';
+    if(PAGES.indexOf(h)<0){try{history.replaceState(null,'','#harga');}catch(e){}return 'harga';}
+    return h;
   }
   function show(scroll){
     var page=current();

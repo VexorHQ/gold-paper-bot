@@ -36,9 +36,13 @@ fi
 # trading cycle. Own flock: exactly one publisher at a time.
 publish_once() {
   python3 -c "
-import json,os
-d={'state':json.load(open('state.json')),'exness':json.load(open('exness.json'))}
-try: d['state_btc']=json.load(open('state_btc.json'))
+import json,os,time
+def slim(f):
+ st=json.load(open(f));snap=dict(st.get('snapshot') or {});snap.pop('candles',None)
+ out={k:st.get(k) for k in ('equity','position','positions','entries_today','day')}
+ out['snapshot']=snap;return out
+d={'state':slim('state.json'),'exness':json.load(open('exness.json')),'published_at':int(time.time())}
+try: d['state_btc']=slim('state_btc.json')
 except Exception: pass
 json.dump(d,open('dashboard.json.tmp','w'));os.replace('dashboard.json.tmp','dashboard.json')" 2>/dev/null || true
   local WT=~/workspace/gold-paper-bot-state
