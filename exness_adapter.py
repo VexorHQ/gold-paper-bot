@@ -180,6 +180,18 @@ def invisible_live_tickets(hist_raw, tags):
     return out
 
 
+def crossed_tp(leg, tick):
+    """Exit-side quote at/past TP. Checked EVERY sync cycle, even
+    when book SL/TP already equals paper: gating the check on an
+    SL/TP diff left large-profit legs open when MT5 TP did not
+    fire (book ghost / stale TP) — 'profit gede dibiarkan'."""
+    if not tick or leg.get("tp") is None:
+        return False
+    d = 1 if leg["side"] == "long" else -1
+    px = tick["bid"] if d > 0 else tick["ask"]
+    return (px - float(leg["tp"])) * d >= 0
+
+
 def push_sltp_or_close_profit(c, symbol, leg, ticket, price_open,
                               volume, tick, tag):
     """Push paper SL/TP (incl. armed profit-lock) to an MT5 leg by
@@ -196,10 +208,10 @@ def push_sltp_or_close_profit(c, symbol, leg, ticket, price_open,
         px = tick["bid"] if d > 0 else tick["ask"]
     in_profit = bool(px and price_open
                      and (px - float(price_open)) * d > 0)
-    crossed_tp = bool(px and (px - want_tp) * d >= 0)
+    crossed_tp_ = crossed_tp(leg, tick)
     crossed_lock = bool(px and leg.get("be")
                         and (px - want_sl) * d <= 0)
-    if crossed_tp or crossed_lock:
+    if crossed_tp_ or crossed_lock:
         res = c.close_position(symbol, ticket, lots=volume,
                                pos_type="BUY" if d > 0 else "SELL")
         if retcode_ok(res) or getattr(res, "retcode", None) == 10036:
@@ -979,7 +991,9 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
             _tk = cached_tick(symbol, max_age=10.0)
             want_sl = mt5_lock_sl(leg, getattr(p, "price_open", 0),
                                   (_tk or {}).get("spread", 0.2))
-            if abs((p.sl or 0) - want_sl) > 0.005 or abs((p.tp or 0) - round(leg["tp"], 2)) > 0.005:
+            if (abs((p.sl or 0) - want_sl) > 0.005
+                    or abs((p.tp or 0) - round(leg["tp"], 2)) > 0.005
+                    or crossed_tp(leg, _tk)):
                 try:
                     events.append(push_sltp_or_close_profit(
                         c, symbol, leg, p.ticket,

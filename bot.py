@@ -42,7 +42,7 @@ PAIR_CFG = {
                 "market": "market.json", "spread": 0.30, "label": "EMAS",
                 # Gold winrate-75 levels unchanged (18 Dec 2026).
                 "sl_atr5": 1.0, "tp_atr5": 0.35,
-                "be_trig_atr5": 0.07, "lock_atr5": 0.03},
+                "be_trig_atr5": 0.18, "lock_atr5": 0.10},
     "BTCUSDm": {"contract": 1.0, "state": "state_btc.json",
                 "market": "market_btc.json", "spread": 6.4, "label": "BITCOIN",
                 # BTC candidate applied 19 Dec 2026 on Junes ACC
@@ -52,7 +52,7 @@ PAIR_CFG = {
                 # its stored SL/TP/lock. Observe 100 opens / max 25
                 # losses on MT5 before calling it proven.
                 "sl_atr5": 0.9, "tp_atr5": 0.35,
-                "be_trig_atr5": 0.18, "lock_atr5": 0.07},
+                "be_trig_atr5": 0.22, "lock_atr5": 0.12},
 }
 CFG = PAIR_CFG.get(SYMBOL, PAIR_CFG["XAUUSDm"])
 CONTRACT = CFG["contract"]
@@ -73,7 +73,10 @@ PROFIT_CAP_PCT = None     # no 20-50% (or any %) profit cap / profit halt
 SL_COOLDOWN_SEC = 0  # always-open: no waiting after SL
 TIME_EXIT_SEC = 10*60*60  # winrate-75 config: 10h time-exit (backtest TE600m)
 # Winrate-75 distances in ATR(5m) units, per pair (see PAIR_CFG):
-# gold SL1.0/TP0.35/trig0.07/lock0.03; BTC SL0.9/TP0.35/trig0.18/lock0.07 (tightened again 22 Dec 2026, Junes order; new entries only)
+# gold SL1.0/TP0.35/trig0.18/lock0.10 trailing; BTC SL0.9/TP0.35/trig0.22/lock0.12 trailing
+# (22 Dec 2026 Junes: profit kecil di-close, profit gede dibiarkan — old trig0.07/lock0.03
+# exited at tiny lock; now lock arms later, larger, and TRAILS the favourable extreme
+# so a large profit is secured near its peak / closed at TP, not left to round-trip)
 W75_SL_ATR5 = CFG["sl_atr5"]
 W75_TP_ATR5 = CFG["tp_atr5"]
 W75_BE_TRIG_ATR5 = CFG["be_trig_atr5"]  # favorable move arming profit lock
@@ -462,6 +465,7 @@ def w75_levels(entry, d, atr5):
         "atr5": round(atr5, 3),
         "be_trig_px": entry + d * trig,
         "lock_px": entry + d * lock,
+        "lock_trail": max(trig - lock, 0.5 * SPREAD),
         "time_exit_sec": TIME_EXIT_SEC,
     }
 
@@ -473,14 +477,35 @@ def arm_profit_lock(pos, hi, lo, armed_ts=None):
     happened before arming (18 Dec 19:06 WIB: lock armed live mid-bar,
     replay then filled the paper exit at that bar's open 3653.747,
     booking -Rp147.661 while MT5 closed the lock at +Rp55.110)."""
-    if pos.get("be") or not pos.get("be_trig_px"):
+    if not pos.get("be_trig_px"):
         return False
     d = 1 if pos["side"] == "long" else -1
     trig = pos["be_trig_px"]
-    if (d > 0 and hi >= trig) or (d < 0 and lo <= trig):
+    extreme = hi if d > 0 else lo
+    if not pos.get("be"):
+        if (extreme - trig) * d < 0:
+            return False
         pos["be"] = True
         pos["sl"] = pos["lock_px"]
         if armed_ts is not None:
+            pos["be_armed_ts"] = armed_ts
+    # Trailing: SL follows the favourable extreme at lock_trail
+    # distance, only ever moving in the profit direction, capped
+    # just inside TP (crossing TP itself is a TP exit). A large
+    # floating profit thus ratchets its exit up with price instead
+    # of sitting on the tiny first lock until it round-trips.
+    trail = float(pos.get("lock_trail")
+                  or abs(trig - float(pos.get("lock_px") or trig))
+                  or 0.5 * SPREAD)
+    cand = extreme - d * trail
+    if pos.get("tp") is not None:
+        cand = min(cand, pos["tp"] - 0.01) if d > 0 else max(cand, pos["tp"] + 0.01)
+    if (cand - pos["sl"]) * d > 0.005:
+        pos["sl"] = round(cand, 3)
+        pos["lock_px"] = pos["sl"]
+        if armed_ts is not None:
+            # Ratchet time: bar replay must not apply the new SL to
+            # the part of a bar before it ratcheted.
             pos["be_armed_ts"] = armed_ts
         return True
     return False
@@ -615,7 +640,7 @@ def maybe_add_layer(st, price, ind_dir, ind_score, trend, now_ts,
                "side": pos["side"],
                "entry": _entry if _entry is not None
                         else price + d * SPREAD / 2,
-               "sl": pos["lock_px"] if why == "profit" else pos["sl"],
+               "sl": pos["sl"],  # trailing lock SL (profit) / base SL (stuck)
                "tp": pos["tp"], "layer_reason": why,
                "units": lot * CONTRACT, "lot": lot,
                "opened": int(now_ts), "layer": n,
