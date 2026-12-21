@@ -79,13 +79,15 @@ W75_TP_ATR5 = CFG["tp_atr5"]
 W75_BE_TRIG_ATR5 = CFG["be_trig_atr5"]  # favorable move arming profit lock
 W75_LOCK_ATR5 = CFG["lock_atr5"]        # locked profit distance from entry
 RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
-# Next entry (Junes 22 Dec 2026, correcting layering): if a position
-# is still floating >=10 minutes, do NOT layer onto it and do NOT
-# just wait for it — open the NEXT independent entry instead: full
-# lot, direction from the current indicator vote, its own SL/TP/
-# profit-lock/time-exit. Repeat every >=10m from the latest entry
-# while positions remain open, margin permitting. Legacy layer legs
-# already open stay attached to their base position until it closes.
+# Next entry (Junes 22 Dec 2026, corrected twice): if a position is
+# still floating >=10 minutes, ignore the old one and open the NEXT
+# independent entry ONCE: full lot, direction from the current
+# indicator vote, its own SL/TP/profit-lock/time-exit. After that
+# one bypass the 10-minute timer never repeats — a further new entry
+# opens only after an open entry hits TP/SL (one replacement queued
+# per TP/SL hit, incl. profit-lock SL and MT5-first hits via the
+# adapter). Flat always opens. Legacy layer legs already open stay
+# attached to their base position until it closes.
 NEXT_ENTRY_MIN_AGE_SEC = 600
 LAYER_MAX = 0  # no new layering; legacy legs only
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
@@ -476,15 +478,46 @@ def all_positions(st):
     st["position"] = poss[0] if poss else None
     return poss
 
+def pending_next_entries(st):
+    try:
+        return max(0, int(st.get("pending_next_entries") or 0))
+    except Exception:
+        return 0
+
+def next_entry_10m_used(st):
+    """The one-time floating>=10m bypass. Legacy state with >=2 open
+    entries already spent it (that is how the 2nd entry opened)."""
+    if "next_entry_10m_used" in st:
+        return bool(st.get("next_entry_10m_used"))
+    return len(all_positions(st)) >= 2
+
 def next_entry_due(st, now_ts):
-    """Flat -> entry now. Positions open -> next entry once the
-    LATEST entry has floated >=10 minutes (Junes 22 Dec 2026:
-    floating >10m, lanjut entry berikutnya saja)."""
+    """Flat -> entry now. TP/SL hit queued a replacement -> entry
+    now. Otherwise the floating>=10m bypass fires ONCE (Junes
+    22 Dec 2026: floating 10m, ignore old, open new once;
+    thereafter new entry only after TP/SL hit, not recurring 10m)."""
     poss = all_positions(st)
-    if not poss:
+    if not poss or pending_next_entries(st) > 0:
         return True
+    if next_entry_10m_used(st):
+        return False
     latest = max(float(p.get("opened") or 0) for p in poss)
     return now_ts - latest >= NEXT_ENTRY_MIN_AGE_SEC
+
+def consume_next_entry(st):
+    """Call just before appending a new entry; records which trigger
+    paid for it and returns the trigger name for log/market path.
+    A TP/SL replacement consumes one queued hit. A fresh flat entry
+    with nothing queued starts a new cycle (10m bypass available
+    again). Any other entry is the one-time 10m bypass."""
+    if pending_next_entries(st) > 0:
+        st["pending_next_entries"] = pending_next_entries(st) - 1
+        return "tp_sl_hit"
+    if not all_positions(st):
+        st["next_entry_10m_used"] = False
+        return "flat"
+    st["next_entry_10m_used"] = True
+    return "next_entry_10m_once"
 
 def make_position(side, entry, atr5, vote_score, opened_ts):
     return {"symbol": SYMBOL, "contract_size": CONTRACT,
@@ -618,6 +651,10 @@ def close_position(st, events, exit_px, reason, when_ts, pos=None):
                          "pnl": round(pnl, 2),
                          "closed": datetime.fromtimestamp(when_ts, timezone.utc).isoformat()})
     st["cooldown_until"] = when_ts + SL_COOLDOWN_SEC if reason == "SL" else 0
+    if reason in ("TP", "SL"):
+        # Each TP/SL hit (profit-lock SL included) queues exactly one
+        # replacement entry; time-exit queues none.
+        st["pending_next_entries"] = pending_next_entries(st) + 1
     events.append(f"closed {pos['side']} {reason} pnl {pnl:+.2f}")
     if pos in poss:
         poss.remove(pos)
@@ -712,16 +749,21 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
             # oz; equity IDR. Junes 17 Dec 2026 "Abaikan risk": floor at
             # 1 oz = demo min lot 0.01, even if above the 0.5% budget,
             # so paper PnL matches the demo position actually opened.
-            _next = bool(all_positions(st))
+            _trigger = consume_next_entry(st)
             new_pos = make_position(sig, entry, a5, _vs, bar_end)
+            new_pos["entry_trigger"] = _trigger
             new_pos["market"] = entry_market(
                 cs[:i+1], entry, a[i], _vd_detail, trend, bar_end,
-                "next_entry_10m" if _next else "in_loop", sig, dist, st)
+                _trigger if _trigger != "flat" else "in_loop",
+                sig, dist, st)
             all_positions(st).append(new_pos)
             st["position"] = all_positions(st)[0]
             record_entry(new_pos)
             st["entries_today"] += 1
-            events.append(f"opened {'next entry (floating>=10m) ' if _next else ''}{sig} @ {entry:.2f} sl {new_pos['sl']:.2f} tp {new_pos['tp']:.2f} w75")
+            _label = {"tp_sl_hit": "next entry (hit TP/SL) ",
+                      "next_entry_10m_once":
+                      "next entry (floating>=10m, sekali) "}.get(_trigger, "")
+            events.append(f"opened {_label}{sig} @ {entry:.2f} sl {new_pos['sl']:.2f} tp {new_pos['tp']:.2f} w75")
     if cs:
         st["last_bar"] = cs[-1][0]
     # --- final live-price check (between bars) ---
@@ -774,19 +816,23 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         entry = price + d * SPREAD / 2
         a5 = atr5_of(live_m5, a_live[-1])
         dist = W75_SL_ATR5 * a5
-        _next = bool(all_positions(st))
+        _trigger = consume_next_entry(st)
         new_pos = make_position(ind_dir, entry, a5, ind_score, now_ts)
+        new_pos["entry_trigger"] = _trigger
         new_pos["market"] = entry_market(
             live_cs, entry, a_live[-1], ind_detail,
             trend_at(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat",
-            now_ts, "next_entry_10m" if _next else "open_on_start",
+            now_ts, _trigger if _trigger != "flat" else "open_on_start",
             ind_dir, dist, st)
         all_positions(st).append(new_pos)
         st["position"] = all_positions(st)[0]
         record_entry(new_pos)
         st["entries_today"] += 1
         signal = ind_dir
-        events.append(f"opened {'next entry (floating>=10m) ' if _next else ''}{ind_dir} @ {entry:.2f} sl {new_pos['sl']:.2f} tp {new_pos['tp']:.2f} w75 vote {ind_score:+d}")
+        _label = {"tp_sl_hit": "next entry (hit TP/SL) ",
+                  "next_entry_10m_once":
+                  "next entry (floating>=10m, sekali) "}.get(_trigger, "")
+        events.append(f"opened {_label}{ind_dir} @ {entry:.2f} sl {new_pos['sl']:.2f} tp {new_pos['tp']:.2f} w75 vote {ind_score:+d}")
     # Always-open demo: no halt close/entry block. SL/TP/time-exit remain.
     floating = sum(leg_pnl(leg, price)
                    for pos in all_positions(st)
@@ -827,7 +873,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         "levels_atr5": {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5},
         "profit_goal": PROFIT_GOAL, "profit_cap_pct": PROFIT_CAP_PCT, "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
-        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC,
+        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "next_entry_10m_used": next_entry_10m_used(st), "pending_next_entries": pending_next_entries(st), "next_entry_rule": "floating>=10m buka entry baru sekali (posisi lama tidak ditutup); sesudah itu entry baru hanya sesudah hit TP/SL",
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     _sel = pair_selection(); _pair_ok = pair_enabled()
@@ -855,12 +901,15 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                   + (f" — butuh ±Rp{_m_need:,.0f} > free margin Rp{_m_free:,.0f}; entry ditahan sampai margin bebas"
                      if _m_need is not None and _m_free is not None
                      else " — data margin basi/tidak tersedia; entry ditahan")),_m_ok),
-      ("posisi",("%d posisi terbuka — floating >=10m lanjut entry berikutnya (independen, bukan layering)" % len(all_positions(st))) if all_positions(st) else "Flat — langsung open posisi run ini",True),
+      ("posisi",("%d posisi terbuka — %s" % (len(all_positions(st)),
+                 "entry baru hanya sesudah hit TP/SL (bypass 10m sudah dipakai, posisi lama tidak ditutup)"
+                 if next_entry_10m_used(st) else
+                 "bila floating >=10m buka entry baru sekali, posisi lama tidak ditutup; sesudah itu hanya sesudah hit TP/SL")) if all_positions(st) else "Flat — langsung open posisi run ini",True),
       ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
       ("tujuan","Tujuan: profit sebanyak-banyaknya — tanpa cap/halt 20–50%",True),
     ]
     sn["reasons"]=[{"k":k,"label":l,"ok":bool(o)} for k,l,o in reasons]
-    sn["main_reason"]=(f"{len(all_positions(st))} posisi terbuka — entry berikutnya saat entry terakhir floating >=10m" if all_positions(st)
+    sn["main_reason"]=(f"{len(all_positions(st))} posisi terbuka — " + ("entry baru hanya sesudah hit TP/SL" if next_entry_10m_used(st) else "entry baru sekali bila floating >=10m, lalu hanya sesudah hit TP/SL") if all_positions(st)
                        else next((l for k,l,o in reasons if not o),
                                  "Flat + START — arah dianalisis, posisi langsung dibuka"))
     st.pop("_indicators", None)

@@ -616,8 +616,10 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
         pass
     real = [p for p in c.get_positions() if getattr(p, "symbol", "") == symbol]
     gs = [p for p in real if str(getattr(p, "comment", "")).startswith(prefix)]
-    # Next-entry (22 Dec 2026): every independent entry mirrored
-    # with its own tag GS-<opened>; legacy layer legs GS-<opened>-L1.
+    # Next-entry (22 Dec 2026): floating>=10m opens a new independent
+    # entry ONCE (old position stays open); thereafter a new entry
+    # only after a TP/SL hit. Every entry mirrored with its own tag
+    # GS-<opened>; legacy layer legs GS-<opened>-L1.
     # Anything else on this symbol is stale and closed
     # (anti-duplicate, 17 Dec rule).
     leg_rows = paper_legs(st, prefix)
@@ -761,6 +763,14 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                               time.gmtime(closed_ts))})
             st["trades"] = (st.get("trades") or []) + [trade]
             st["equity"] = round(st.get("equity", 0) + pnl, 2)
+            if reason in ("TP", "SL"):
+                # MT5 hit TP/SL first: queue one replacement entry,
+                # same as a paper-side hit in bot.close_position.
+                try:
+                    st["pending_next_entries"] = max(
+                        0, int(st.get("pending_next_entries") or 0)) + 1
+                except Exception:
+                    st["pending_next_entries"] = 1
             papers = [pp for pp in papers if pp is not pos]
             closed_any = True
             events.append(

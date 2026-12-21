@@ -1066,7 +1066,8 @@ function renderExness(x,force){try{
   const dd3=posDistances(pos.price_current,pos);$('pos-dist').textContent=dd3[0]+' / '+dd3[1];
   const opened=pos.time_open?new Date(pos.time_open*1000):null;
   $('pos-opened').textContent=opened?(opened.toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB · umur '+ageText((Date.now()-opened)/1000)):'—';
-  // Every entry (independent, floating>=10m -> next entry) + legacy
+  // Every entry (floating>=10m -> new entry once, old stays open;
+  // thereafter new entry only after TP/SL hit) + legacy
   // layer with its own SL/TP; card above shows only the first.
   $('pos-legs').innerHTML=poss.filter(pp=>pp.symbol===pos.symbol).map(pp=>{
    const dec=pp.symbol==='BTCUSDm'?2:3;
