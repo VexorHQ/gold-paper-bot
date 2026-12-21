@@ -59,6 +59,48 @@ _ACC_CACHE = {"ts": 0.0, "acc": None}
 _GHOST_TICKETS = set()
 _RECENT_OPENS = {}        # tag -> ts of successful open order
 _HIST_CACHE = {"ts": 0.0, "raw": None}
+# Tags ever opened successfully, persisted across daemon restarts.
+# A tag is unique per paper entry/layer, so a successful open must
+# NEVER be repeated: book lag >25s (and daemon restarts losing the
+# in-memory guard) reopened the same tag 2-12x live (22 Dec audit:
+# 186 opens, 132 unique tags). If MT5 later closes it, anti-resurrect
+# closes the paper leg instead of reopening.
+_OPENED_TAGS_FILE = os.path.join(HERE, ".opened-tags.json")
+try:
+    _OPENED_TAGS = set(json.load(open(_OPENED_TAGS_FILE)))
+except Exception:
+    _OPENED_TAGS = set()
+
+
+def _record_opened_tag(tag):
+    if tag in _OPENED_TAGS:
+        return
+    _OPENED_TAGS.add(tag)
+    try:
+        keep = sorted(_OPENED_TAGS)[-2000:]
+        tmp = _OPENED_TAGS_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(keep, f)
+        os.replace(tmp, _OPENED_TAGS_FILE)
+    except Exception:
+        pass
+
+
+def clamp_sltp(side, sl, tp, tick):
+    """Broker-valid SL/TP vs current tick (INVALID_SLTP 10016 live:
+    profit-layer SL sat inside spread of market). Minimal clamp to
+    0.06 beyond the exit-side quote; distances otherwise preserved."""
+    sl, tp = round(float(sl), 2), round(float(tp), 2)
+    if not tick:
+        return sl, tp
+    bid, ask = float(tick["bid"]), float(tick["ask"])
+    if side == "long":
+        sl = min(sl, round(bid - 0.06, 2))
+        tp = max(tp, round(ask + 0.06, 2))
+    else:
+        sl = max(sl, round(ask + 0.06, 2))
+        tp = min(tp, round(bid - 0.06, 2))
+    return sl, tp
 
 
 def live_positions(c):
@@ -1007,16 +1049,23 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
         for lt, leg in zip(leg_tags, legs):
             if lt in matched:
                 continue
-            if DAEMON and time.time() - _RECENT_OPENS.get(lt, 0) < 25:
+            if lt in _OPENED_TAGS:
+                events.append(f"skip reopen {lt}: sudah pernah dibuka, "
+                              f"menunggu buku MT5/anti-resurrect")
+                continue
+            if DAEMON and time.time() - _RECENT_OPENS.get(lt, 0) < 600:
                 events.append(f"skip reopen {lt}: baru dibuka, "
                               f"menunggu buku MT5")
                 continue
-            # Layer SL hit on MT5 first: never resurrect a closed leg.
+            # Already opened on MT5 (IN deal exists) or closed there:
+            # never open the same tag twice / resurrect a closed leg.
             try:
                 _raw = hist_raw
                 _ids = {d.position_id for d in _raw if getattr(d, "comment", "") == lt and getattr(d, "entry", "") == "IN"}
-                if any(getattr(d, "entry", "") == "OUT" and d.position_id in _ids for d in _raw):
-                    events.append(f"skip reopen {lt}: leg sudah tertutup di MT5")
+                if _ids:
+                    _record_opened_tag(lt)
+                    events.append(f"skip reopen {lt}: leg sudah ada/"
+                                  f"tertutup di MT5")
                     continue
             except Exception:
                 pass
@@ -1038,10 +1087,15 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
             except Exception:
                 pass
             fn = c.buy if leg["side"] == "long" else c.sell
-            res = fn(symbol, lots, sl=round(leg["sl"], 2),
-                     tp=round(leg["tp"], 2), comment=lt)
+            open_sl, open_tp = clamp_sltp(
+                leg["side"],
+                mt5_lock_sl(leg, leg.get("entry"),
+                            (tick or {}).get("spread", 0.2)),
+                leg["tp"], tick)
+            res = fn(symbol, lots, sl=open_sl, tp=open_tp, comment=lt)
             if retcode_ok(res):
                 _RECENT_OPENS[lt] = time.time()
+                _record_opened_tag(lt)
             opened = []
             for _ in range(6):
                 try:
@@ -1055,6 +1109,7 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                     break
                 time.sleep(0.2 if DAEMON else 0.5)
             if opened:
+                _record_opened_tag(lt)
                 # Broker can drop SL/TP from a market order: verify the
                 # leg on the book actually carries them, fix at once.
                 q = opened[0]

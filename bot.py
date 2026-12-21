@@ -541,10 +541,12 @@ def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
     if layers_opened(pos) >= LAYER_MAX:
         return False, "max layer"
     legs = pos.get("layers") or []
-    if legs:
-        last = max(float(l.get("opened") or 0) for l in legs)
-        if now_ts - last < LAYER_MIN_GAP_SEC:
-            return False, "jeda antar-layer belum 10 menit"
+    # Gap survives a layer closing fast: last_layer_opened persists
+    # on the base, open legs alone forgot it (L2 burst after L1 died).
+    last = max([float(pos.get("last_layer_opened") or 0)]
+               + [float(l.get("opened") or 0) for l in legs])
+    if last and now_ts - last < LAYER_MIN_GAP_SEC:
+        return False, "jeda antar-layer belum 10 menit"
     d = 1 if pos["side"] == "long" else -1
     atr5 = float(pos.get("atr5") or 0)
     if atr5 <= 0:
@@ -564,6 +566,11 @@ def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
             return False, "tren M5 tidak searah"
         if (pos["sl"] - pos["entry"]) * d <= 0:
             return False, "SL belum profit"
+        # Layer SL = lock price; if market hugs it the layer dies in
+        # ~1s inside spread (live: 0.217 dist vs 0.2 spread, -Rp22rb).
+        lock_px = float(pos.get("lock_px") or pos["sl"])
+        if (price - lock_px) * d < max(0.35, 0.12 * atr5):
+            return False, "SL layer terlalu dekat harga"
         return True, "profit"
     # Stuck path: floating >=10m without (enough) favourable move —
     # layer at the base SL level so risk stays bounded; skip if
@@ -614,6 +621,7 @@ def maybe_add_layer(st, price, ind_dir, ind_score, trend, now_ts,
                "entry_id": f"{pos.get('entry_id') or pos.get('opened')}-L{n}"}
         pos.setdefault("layers", []).append(leg)
         pos["layers_opened"] = n
+        pos["last_layer_opened"] = int(now_ts)
         return (f"layer {n}/{LAYER_MAX} opened {leg['side']} "
                 f"lot {lot:.2f} @ {leg['entry']:.2f} "
                 f"sl {leg['sl']:.2f} tp {leg['tp']:.2f} ({why}) "
@@ -862,7 +870,10 @@ def close_position(st, events, exit_px, reason, when_ts, pos=None):
         return
     pnl = sum(leg_pnl(leg, exit_px) for leg in position_legs(pos))
     st["equity"] += pnl
+    st["last_close_ts"] = int(when_ts)
     st["trades"].append({**pos, "exit": exit_px, "reason": reason,
+                         "exit_kind": ("lock" if reason == "SL"
+                                       and pos.get("be") else reason),
                          "pnl": round(pnl, 2),
                          "closed": datetime.fromtimestamp(when_ts, timezone.utc).isoformat()})
     st["cooldown_until"] = when_ts + SL_COOLDOWN_SEC if reason == "SL" else 0
@@ -1078,6 +1089,12 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         dist = W75_SL_ATR5 * a5
         _trigger = consume_next_entry(st, now_ts)
         new_pos = make_position(ind_dir, entry, a5, ind_score, now_ts)
+        # entry_id is the MT5 comment tag: two entries in the same
+        # second/side collided and mirrored as one leg.
+        _ids = {p.get("entry_id") for p in all_positions(st)}
+        _base_id, _k = new_pos["entry_id"], 2
+        while new_pos["entry_id"] in _ids:
+            new_pos["entry_id"] = f"{_base_id}-{_k}"; _k += 1
         new_pos["entry_trigger"] = _trigger
         new_pos["market"] = entry_market(
             live_cs, entry, a_live[-1], ind_detail,

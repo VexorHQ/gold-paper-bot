@@ -18,3 +18,7 @@ entry_conditions.jsonl
 state_btc.json
 market_btc.json
 pair.json
+.opened-tags.json
+.publish.lock
+.publish.log
+.run_all.log
