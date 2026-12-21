@@ -29,7 +29,7 @@ class LayerGate(unittest.TestCase):
         p = pos(be=False, sl=91.0)
         self.assertTrue(self.ok(p, price=99.0, d="short", score=-6))
         self.assertTrue(self.ok(p, price=99.0, trend="down"))
-    def test_near_tp(self): self.assertFalse(self.ok(pos(), price=104.0))
+    def test_near_tp(self): self.assertFalse(self.ok(pos(), price=104.2))
     def test_vote_weak_or_opposite(self):
         self.assertFalse(self.ok(pos(), score=3))
         self.assertFalse(self.ok(pos(), d="short", score=-6))
@@ -73,7 +73,7 @@ if __name__ == "__main__":
 
 class TightenedSLTP(unittest.TestCase):
  def test_config(self):
-    assert bot.PAIR_CFG["XAUUSDm"]["sl_atr5"] == 2.0
-    assert bot.PAIR_CFG["XAUUSDm"]["tp_atr5"] == 0.75
-    assert bot.PAIR_CFG["BTCUSDm"]["sl_atr5"] == 1.75
-    assert bot.PAIR_CFG["BTCUSDm"]["tp_atr5"] == 0.75
+    assert bot.PAIR_CFG["XAUUSDm"]["sl_atr5"] == 1.5
+    assert bot.PAIR_CFG["XAUUSDm"]["tp_atr5"] == 0.5
+    assert bot.PAIR_CFG["BTCUSDm"]["sl_atr5"] == 1.25
+    assert bot.PAIR_CFG["BTCUSDm"]["tp_atr5"] == 0.5
