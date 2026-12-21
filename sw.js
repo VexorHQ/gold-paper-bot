@@ -1,5 +1,5 @@
 // Gold Scalper PWA — app shell only. Live MT5 data is never cached.
-const CACHE = 'gold-scalper-shell-v32';
+const CACHE = 'gold-scalper-shell-v33';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
