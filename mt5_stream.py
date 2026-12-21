@@ -252,6 +252,18 @@ def main():
                         if last_payload[sym]:
                             pub.publish(mq.TICK_TOPICS[sym],
                                         last_payload[sym], retain=True)
+                    # EMQX public broker does not retain the new
+                    # subtopics (verified 21 Dec: publish ok, read
+                    # empty), so also refresh the shared retained
+                    # slot with the newest tick of either pair. The
+                    # dashboard's per-symbol seq guard rejects it if
+                    # a newer tick of that symbol already arrived.
+                    newest = max(
+                        (p for p in last_payload.values() if p),
+                        key=lambda p: json.loads(p).get("recv_ms", 0),
+                        default=None)
+                    if newest:
+                        pub.publish(mq.TICK_TOPIC, newest, retain=True)
                 if (time.time() * 1000 - stats["last_tick_ms"] > 20000
                         and stats["ticks"] > 0) or (
                         stats["ticks"] == ticks_at_connect
