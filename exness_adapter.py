@@ -724,11 +724,14 @@ def paper_positions(st):
 
 def paper_legs(st, prefix="GS-"):
     """(position, leg, tag, is_base) for every independent entry,
-    plus legacy layer legs still attached to their base position.
-    Tag GS-<opened> per entry (compat with live MT5 comments);
-    duplicate opened seconds get a suffix so tags stay unique."""
+    plus its layer legs (max 2, half base lot). Tag GS-<opened>
+    per entry (compat with live MT5 comments), GS-<opened>-L1/L2
+    per layer; duplicate opened seconds or duplicate layer numbers
+    in state get a suffix so every leg tag stays unique and the
+    matched-tag dict can never collapse two legs into one."""
     out = []
     seen = {}
+    used = set()
     for pos in paper_positions(st):
         tag = f"{prefix}{int(pos['opened'])}"
         if tag in seen:
@@ -737,9 +740,13 @@ def paper_legs(st, prefix="GS-"):
         else:
             seen[tag] = 1
         out.append((pos, pos, tag, True))
+        used.add(tag)
         for i, leg in enumerate(pos.get("layers") or []):
-            out.append((pos, leg,
-                        f"{tag}-L{leg.get('layer', i + 1)}", False))
+            ltag = f"{tag}-L{leg.get('layer', i + 1)}"
+            if ltag in used:
+                ltag = f"{ltag}-{i + 1}"
+            used.add(ltag)
+            out.append((pos, leg, ltag, False))
     return out
 
 def sync(c, symbol=None, state_file=None, prefix="GS-"):
@@ -767,7 +774,8 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
     # Next-entry (22 Dec 2026): floating>=10m opens a new independent
     # entry ONCE (old position stays open); thereafter a new entry
     # only after a TP/SL hit. Every entry mirrored with its own tag
-    # GS-<opened>; legacy layer legs GS-<opened>-L1.
+    # GS-<opened>; layer legs GS-<opened>-L1/L2, mirrored in
+    # this same sync cycle the bot opened them (no extra delay).
     # Anything else on this symbol is stale and closed
     # (anti-duplicate, 17 Dec rule).
     leg_rows = paper_legs(st, prefix)
@@ -988,7 +996,7 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                     "paper_position": papers[0]["side"] if papers else None,
                     "paper_positions": len(papers),
                     "real_positions": len(real)}
-        # Open each missing leg (entry and/or legacy layer).
+        # Open each missing leg (entry and/or layer) this cycle.
         budget = st["equity"] * RISK_PCT
         if not tick:
             events.append("skip open: no MT5 tick to validate SL/TP")

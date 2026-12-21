@@ -86,10 +86,32 @@ RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
 # time-exit. That new entry likewise earns its own bypass after
 # floating >=10 minutes, and so on. Separately, an entry hitting
 # TP/SL queues one replacement entry (incl. profit-lock SL and
-# MT5-first hits via the adapter). Flat always opens. Legacy layer
-# legs already open stay attached to their base position.
+# MT5-first hits via the adapter). Flat always opens.
 NEXT_ENTRY_MIN_AGE_SEC = 600
-LAYER_MAX = 0  # no new layering; legacy legs only
+# Layering re-enabled moderately (Junes 22 Dec 2026: layer too few,
+# increase, not over): max 2 layers per position over its lifetime,
+# half the base lot each (rounded DOWN to the 0.01 lot step), at
+# most one new layer per cycle across all positions, >=10m between
+# layers of the same position. Two paths (as previously implemented,
+# thresholds rescaled to the current TP 0.35xATR5 — the old
+# move>=0.75/TP-remain>=0.5 ATR5 could never fire before TP):
+# (a) profit path — profit lock armed + favourable move
+#     >=0.12 ATR5 + TP remain >=0.08 ATR5 + vote >=4 same direction
+#     + M5 trend aligned; layer SL = base lock price, TP = base TP.
+# (b) stuck path — floating >=10m (lock or not, trend either way),
+#     not hugging base SL (>=0.25 ATR5 away) or TP; layer SL = base
+#     SL (the lock price once armed), TP = base TP.
+# Each layer leg carries its own SL/TP and can exit on them without
+# closing the base; a layer exit queues NO replacement entry and
+# does not refill the lifetime layer quota.
+LAYER_MAX = 2
+LAYER_LOT_FRAC = 0.5
+LAYER_MIN_AGE_SEC = 600        # stuck path only
+LAYER_MIN_GAP_SEC = 600        # between layers of one position
+LAYER_MOVE_ATR5 = 0.12         # profit path favourable move
+LAYER_TP_REMAIN_ATR5 = 0.08
+LAYER_SL_MIN_DIST_ATR5 = 0.25  # stuck path distance from base SL
+LAYER_VOTE_MIN = 4
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 
 def fetch(url):
@@ -465,6 +487,129 @@ def leg_pnl(leg, exit_px):
     d = 1 if leg["side"] == "long" else -1
     return ((exit_px - leg["entry"]) * d - SPREAD/2) * leg["units"] * float(leg.get("fx_usdidr") or FX)
 
+def layers_opened(pos):
+    """Layers ever opened on this position (lifetime quota, so a
+    layer that exited on its own SL/TP is not refilled). Legacy
+    positions predate the counter: derive it from the legs present."""
+    try:
+        n = int(pos.get("layers_opened") or 0)
+    except Exception:
+        n = 0
+    legs = pos.get("layers") or []
+    return max(n, len(legs),
+               max([int(l.get("layer") or 0) for l in legs] or [0]))
+
+def layer_lot(pos):
+    """Half the BASE position's lot (not the current lot setting),
+    rounded DOWN to the 0.01 step so it never exceeds half
+    (base 0.05 -> 0.02, base 0.10 -> 0.05), floored at demo min."""
+    base = float(pos.get("units") or 0) / float(pos.get("contract_size") or CONTRACT)
+    return max(0.01, int(base * LAYER_LOT_FRAC * 100 + 1e-9) / 100)
+
+def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
+                  margin_free_ok):
+    """Layer gate for one position. Returns (ok, reason) with
+    reason 'profit' / 'stuck10m' when allowed."""
+    if not pos:
+        return False, "flat"
+    if layers_opened(pos) >= LAYER_MAX:
+        return False, "max layer"
+    legs = pos.get("layers") or []
+    if legs:
+        last = max(float(l.get("opened") or 0) for l in legs)
+        if now_ts - last < LAYER_MIN_GAP_SEC:
+            return False, "jeda antar-layer belum 10 menit"
+    d = 1 if pos["side"] == "long" else -1
+    atr5 = float(pos.get("atr5") or 0)
+    if atr5 <= 0:
+        return False, "atr5 invalid"
+    if (pos["tp"] - price) * d < LAYER_TP_REMAIN_ATR5 * atr5:
+        return False, "terlalu dekat TP"
+    if not margin_free_ok:
+        return False, "margin layer tidak cukup"
+    move = (price - pos["entry"]) * d
+    if pos.get("be") and move >= LAYER_MOVE_ATR5 * atr5:
+        # Profit path: lock armed and price well in favour. Vote and
+        # trend must agree; failing that, do not circumvent via the
+        # stuck path in the same conditions.
+        if ind_dir != pos["side"] or ind_score * d < LAYER_VOTE_MIN:
+            return False, "vote tidak searah/kuat"
+        if trend != ("up" if d > 0 else "down"):
+            return False, "tren M5 tidak searah"
+        if (pos["sl"] - pos["entry"]) * d <= 0:
+            return False, "SL belum profit"
+        return True, "profit"
+    # Stuck path: floating >=10m without (enough) favourable move —
+    # layer at the base SL level so risk stays bounded; skip if
+    # price is already hugging that SL (instant stop-out).
+    _opened = pos.get("opened")
+    age = now_ts - float(_opened if _opened is not None else now_ts)
+    if age < LAYER_MIN_AGE_SEC:
+        return False, "floating belum 10 menit"
+    if (price - pos["sl"]) * d < LAYER_SL_MIN_DIST_ATR5 * atr5:
+        return False, "terlalu dekat SL dasar"
+    return True, "stuck10m"
+
+def maybe_add_layer(st, price, ind_dir, ind_score, trend, now_ts,
+                    margin_ok_for_lot, entry_px=None):
+    """Open at most ONE layer per call (oldest eligible position
+    first) so several positions ageing together cannot burst-add.
+    margin_ok_for_lot: callable(lot)->bool (or a plain bool).
+    Returns an event string or None."""
+    for pos in sorted(all_positions(st),
+                      key=lambda p: float(p.get("opened") or 0)):
+        lot = layer_lot(pos)
+        margin_ok = (margin_ok_for_lot(lot)
+                     if callable(margin_ok_for_lot)
+                     else bool(margin_ok_for_lot))
+        ok, why = layer_allowed(pos, price, ind_dir, ind_score,
+                                trend, now_ts, margin_ok)
+        if not ok:
+            continue
+        d = 1 if pos["side"] == "long" else -1
+        n = layers_opened(pos) + 1
+        if any(int(l.get("layer") or 0) == n
+               for l in pos.get("layers") or []):
+            continue  # tag L<n> already used: never duplicate a leg
+        _entry = (entry_px(pos["side"]) if callable(entry_px)
+                  else entry_px)
+        leg = {"symbol": SYMBOL, "contract_size": CONTRACT,
+               "side": pos["side"],
+               "entry": _entry if _entry is not None
+                        else price + d * SPREAD / 2,
+               "sl": pos["lock_px"] if why == "profit" else pos["sl"],
+               "tp": pos["tp"], "layer_reason": why,
+               "units": lot * CONTRACT, "lot": lot,
+               "opened": int(now_ts), "layer": n,
+               "vote_score": ind_score, "fx_usdidr": FX,
+               "atr5": pos.get("atr5"),
+               "opened_iso": datetime.fromtimestamp(
+                   now_ts, timezone.utc).isoformat(),
+               "entry_id": f"{pos.get('entry_id') or pos.get('opened')}-L{n}"}
+        pos.setdefault("layers", []).append(leg)
+        pos["layers_opened"] = n
+        return (f"layer {n}/{LAYER_MAX} opened {leg['side']} "
+                f"lot {lot:.2f} @ {leg['entry']:.2f} "
+                f"sl {leg['sl']:.2f} tp {leg['tp']:.2f} ({why}) "
+                f"vote {ind_score:+d}")
+    return None
+
+def close_layer_leg(st, events, pos, leg, exit_px, reason, when_ts):
+    """A layer leg exits on its OWN SL/TP: book only that leg, keep
+    the base position (and other layer) open, queue NO replacement
+    entry, and keep the lifetime layer quota spent."""
+    pnl = leg_pnl(leg, exit_px)
+    st["equity"] += pnl
+    st["trades"].append({**leg, "exit": exit_px,
+                         "reason": f"layer {leg.get('layer')} {reason}",
+                         "pnl": round(pnl, 2),
+                         "base_entry_id": pos.get("entry_id"),
+                         "closed": datetime.fromtimestamp(
+                             when_ts, timezone.utc).isoformat()})
+    pos["layers"] = [l for l in pos.get("layers") or [] if l is not leg]
+    events.append(f"closed layer {leg.get('layer')} {leg['side']} "
+                  f"{reason} pnl {pnl:+.2f}")
+
 def _position_key(p):
     # Identity of one independent entry. entry_id alone can collide
     # for two entries opened in the same second; opened_iso carries
@@ -568,7 +713,8 @@ def make_position(side, entry, atr5, vote_score, opened_ts):
             **w75_levels(entry, 1 if side == "long" else -1, atr5),
             "units": lot_setting() * CONTRACT, "be": False,
             "opened": int(opened_ts), "vote_score": vote_score,
-            "fx_usdidr": FX, "layers": [], "bypass_10m_done": False,
+            "fx_usdidr": FX, "layers": [], "layers_opened": 0,
+            "bypass_10m_done": False,
             "opened_iso": datetime.fromtimestamp(
                 opened_ts, timezone.utc).isoformat(),
             "entry_id": f"{int(opened_ts)}-{side}"}
@@ -742,6 +888,24 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         for pos in list(all_positions(st)):
             if bar_end > pos["opened"]:
               d = 1 if pos["side"] == "long" else -1
+              # Layer legs exit on their OWN SL/TP first (base may
+              # stay open). Only bars starting at/after the leg
+              # opened: an earlier bar's hi/lo predates the leg and
+              # must not fake a hit; the live check below covers
+              # the leg's opening bar in real time.
+              for leg in list(pos.get("layers") or []):
+                  if t < float(leg.get("opened") or 0):
+                      continue
+                  if (lo <= leg["sl"] if d > 0 else hi >= leg["sl"]):
+                      fill = (min(op, leg["sl"]) if d > 0
+                              else max(op, leg["sl"]))
+                      close_layer_leg(st, events, pos, leg, fill,
+                                      "SL", bar_end)
+                  elif (hi >= leg["tp"] if d > 0 else lo <= leg["tp"]):
+                      fill = (max(op, leg["tp"]) if d > 0
+                              else min(op, leg["tp"]))
+                      close_layer_leg(st, events, pos, leg, fill,
+                                      "TP", bar_end)
               # A profit lock armed mid-bar (live tick) only governs price
               # AFTER it armed; this bar's open/low may predate arming and
               # the live-price check already adjudicated that sequence.
@@ -821,6 +985,15 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         # MT5 triggers long SL/TP on bid, short on ask; mid fired
         # paper closes half a spread early/late vs MT5.
         px = (bid if d > 0 else ask) or price
+        # Layer legs first on their own SL/TP (same live tick, no
+        # waiting for the base or the next bar).
+        for leg in list(pos.get("layers") or []):
+            if (px - leg["sl"]) * d <= 0:
+                close_layer_leg(st, events, pos, leg, leg["sl"],
+                                "SL", now_ts)
+            elif (px - leg["tp"]) * d >= 0:
+                close_layer_leg(st, events, pos, leg, leg["tp"],
+                                "TP", now_ts)
         if (px - pos["sl"]) * d <= 0:
             close_position(st, events, pos["sl"], "SL", now_ts, pos)
         elif (px - pos["tp"]) * d >= 0:
@@ -886,6 +1059,22 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                   "next_entry_10m":
                   "next entry (floating>=10m per posisi) "}.get(_trigger, "")
         events.append(f"opened {_label}{ind_dir} @ {entry:.2f} sl {new_pos['sl']:.2f} tp {new_pos['tp']:.2f} w75 vote {ind_score:+d}")
+    # Layering, SAME cycle: a profit lock armed in the live check
+    # above (or a position reaching stuck>=10m, or a TP/SL hit that
+    # just queued/opened its replacement) can layer in this very
+    # process call — no next-cycle/next-bar delay. The adapter sync
+    # that follows in the same daemon cycle mirrors the new leg.
+    if all_positions(st) and bot_enabled() and pair_enabled() and fresh \
+            and SOURCE.startswith("Exness"):
+        _ev = maybe_add_layer(
+            st, price, ind_dir, ind_score,
+            trend_at(live_m5, live_cs[-1][0], live_cs[-1][4])
+            if live_cs else "flat",
+            now_ts,
+            lambda lot: margin_status(price, lot)[0],
+            entry_px=lambda side: (ask if side == "long" else bid))
+        if _ev:
+            events.append(_ev)
     # Always-open demo: no halt close/entry block. SL/TP/time-exit remain.
     floating = sum(leg_pnl(leg, price)
                    for pos in all_positions(st)
@@ -926,7 +1115,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         "levels_atr5": {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5},
         "profit_goal": PROFIT_GOAL, "profit_cap_pct": PROFIT_CAP_PCT, "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
-        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": "tiap posisi floating>=10m buka entry baru sendiri (posisi lama tidak ditutup); hit TP/SL juga buka entry pengganti",
+        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": "tiap posisi floating>=10m buka entry baru sendiri (posisi lama tidak ditutup); hit TP/SL juga buka entry pengganti di siklus yang sama", "layer_rule": f"maks {LAYER_MAX} layer/posisi seumur posisi, lot setengah dasar, jeda antar-layer 10m, maks 1 layer/siklus; jalur profit-lock (vote>=4+tren searah) atau stuck>=10m; SL/TP tiap layer sendiri",
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     _sel = pair_selection(); _pair_ok = pair_enabled()
@@ -954,8 +1143,9 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                   + (f" — butuh ±Rp{_m_need:,.0f} > free margin Rp{_m_free:,.0f}; entry ditahan sampai margin bebas"
                      if _m_need is not None and _m_free is not None
                      else " — data margin basi/tidak tersedia; entry ditahan")),_m_ok),
-      ("posisi",("%d posisi terbuka — tiap posisi floating >=10m buka entry baru sendiri (posisi lama tidak ditutup); hit TP/SL buka entry pengganti"
+      ("posisi",("%d posisi terbuka — tiap posisi floating >=10m buka entry baru sendiri (posisi lama tidak ditutup); hit TP/SL buka entry pengganti di siklus yang sama"
                  % len(all_positions(st))) if all_positions(st) else "Flat — langsung open posisi run ini",True),
+      ("layer",f"Layer {sn['layers']} terbuka, maks {LAYER_MAX}/posisi (lot setengah dasar, jeda 10m, maks 1/siklus) — jalur kunci-profit+vote/tren searah atau stuck>=10m, SL/TP tiap layer sendiri",True),
       ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
       ("tujuan","Tujuan: profit sebanyak-banyaknya — tanpa cap/halt 20–50%",True),
     ]
