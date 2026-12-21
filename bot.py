@@ -79,16 +79,20 @@ W75_TP_ATR5 = CFG["tp_atr5"]
 W75_BE_TRIG_ATR5 = CFG["be_trig_atr5"]  # favorable move arming profit lock
 W75_LOCK_ATR5 = CFG["lock_atr5"]        # locked profit distance from entry
 RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
-# Layering/pyramiding (Junes 21 Dec 2026): max ONE add-on leg, half
-# the base lot, only after profit lock armed + favourable move
-# >=0.75 ATR5 + vote >=4 same direction + M5 trend aligned + margin.
-# Layer SL = base lock price, TP = base TP. No averaging down ever.
+# Layering (Junes 21 Dec 2026): max ONE add-on leg, half the base lot,
+# only for positions floating >=10 minutes (avoid stuck waiting).
+# Two paths, both need vote >=4 same direction + M5 trend aligned +
+# margin + not near TP: (a) profit path — profit lock armed +
+# favourable move >=0.75 ATR5, layer SL = base lock price;
+# (b) stuck path — age >=10m even if lock not armed / move small,
+# layer SL = base SL (same stop level, bounded risk), TP = base TP.
 LAYER_MAX = 1
 LAYER_MOVE_ATR5 = 0.75
 LAYER_VOTE_MIN = 4
 LAYER_LOT_FRAC = 0.5
-LAYER_MIN_AGE_SEC = 300
+LAYER_MIN_AGE_SEC = 600
 LAYER_TP_REMAIN_ATR5 = 0.5
+LAYER_SL_MIN_DIST_ATR5 = 0.25
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 
 def fetch(url):
@@ -457,32 +461,40 @@ def layer_lot(pos):
     return round(max(0.01, min(0.50, base * LAYER_LOT_FRAC)), 2)
 
 def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts, margin_free_ok):
-    """Strict pyramiding gate. Returns (ok, reason)."""
+    """Layer gate: position floating >=10m. Returns (ok, reason)."""
     if not pos: return False, "flat"
     if len(pos.get("layers") or []) >= LAYER_MAX: return False, "max layer"
-    if not pos.get("be"): return False, "profit lock belum armed"
+    age = now_ts - float(pos["opened"] if pos.get("opened") is not None else now_ts)
+    if age < LAYER_MIN_AGE_SEC: return False, "floating belum 10 menit"
     d = 1 if pos["side"] == "long" else -1
     atr5 = float(pos.get("atr5") or 0)
     if atr5 <= 0: return False, "atr5 invalid"
-    move = (price - pos["entry"]) * d
-    if move < LAYER_MOVE_ATR5 * atr5: return False, "gerak belum 0.75 ATR5"
     if (pos["tp"] - price) * d < LAYER_TP_REMAIN_ATR5 * atr5: return False, "terlalu dekat TP"
     if ind_dir != pos["side"] or ind_score * d < LAYER_VOTE_MIN: return False, "vote tidak searah/kuat"
     if trend != ("up" if d > 0 else "down"): return False, "tren M5 tidak searah"
-    if now_ts - float(pos["opened"] if pos.get("opened") is not None else now_ts) < LAYER_MIN_AGE_SEC: return False, "posisi terlalu baru"
     if not margin_free_ok: return False, "margin layer tidak cukup"
-    # Base SL must already lock profit, so worst case is bounded.
-    if (pos["sl"] - pos["entry"]) * d <= 0: return False, "SL belum profit"
-    return True, "ok"
+    move = (price - pos["entry"]) * d
+    if pos.get("be") and move >= LAYER_MOVE_ATR5 * atr5:
+        # Profit path: base SL must already lock profit.
+        if (pos["sl"] - pos["entry"]) * d <= 0: return False, "SL belum profit"
+        return True, "profit"
+    # Stuck path: floating >=10m without lock/move — layer at same
+    # base SL level so risk stays bounded; skip if price already
+    # hugging that SL (layer would stop out immediately).
+    if (price - pos["sl"]) * d < LAYER_SL_MIN_DIST_ATR5 * atr5:
+        return False, "terlalu dekat SL dasar"
+    return True, "stuck10m"
 
 def maybe_add_layer(st, price, ind_dir, ind_score, trend, now_ts, margin_free_ok):
     pos = st.get("position")
-    ok, _ = layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts, margin_free_ok)
+    ok, why = layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts, margin_free_ok)
     if not ok: return None
     d = 1 if pos["side"] == "long" else -1
     lot = layer_lot(pos)
     leg = {"symbol": SYMBOL, "contract_size": CONTRACT, "side": pos["side"],
-           "entry": price + d * SPREAD / 2, "sl": pos["lock_px"],
+           "entry": price + d * SPREAD / 2,
+           "sl": pos["lock_px"] if why == "profit" else pos["sl"],
+           "layer_reason": why,
            "tp": pos["tp"], "units": lot * CONTRACT, "lot": lot,
            "opened": int(now_ts), "layer": len(pos.get("layers") or []) + 1,
            "vote_score": ind_score, "fx_usdidr": FX, "atr5": pos.get("atr5"),
@@ -858,7 +870,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                   + (f" — butuh ±Rp{_m_need:,.0f} > free margin Rp{_m_free:,.0f}; entry ditahan sampai margin bebas"
                      if _m_need is not None and _m_free is not None
                      else " — data margin basi/tidak tersedia; entry ditahan")),_m_ok),
-      ("posisi",("Posisi terbuka + %d layer (maks %d, hanya profit-lock+tren+vote searah)" % (len(st["position"].get("layers") or []), LAYER_MAX)) if st["position"] else "Flat — langsung open posisi run ini",True),
+      ("posisi",("Posisi terbuka + %d layer (maks %d, floating >=10m + tren+vote searah)" % (len(st["position"].get("layers") or []), LAYER_MAX)) if st["position"] else "Flat — langsung open posisi run ini",True),
       ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
       ("tujuan","Tujuan: profit sebanyak-banyaknya — tanpa cap/halt 20–50%",True),
     ]

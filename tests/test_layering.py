@@ -12,9 +12,22 @@ class LayerGate(unittest.TestCase):
     def ok(self, p, price=102.5, d="long", score=6, trend="up", now=1000, m=True):
         return bot.layer_allowed(p, price, d, score, trend, now, m)[0]
     def test_allowed(self): self.assertTrue(self.ok(pos()))
-    def test_no_lock_no_layer(self): self.assertFalse(self.ok(pos(be=False)))
-    def test_no_averaging_down(self): self.assertFalse(self.ok(pos(), price=99.0))
-    def test_move_too_small(self): self.assertFalse(self.ok(pos(), price=101.0))
+    def test_under_10min_no_layer(self):
+        self.assertFalse(self.ok(pos(), now=599))
+        self.assertTrue(self.ok(pos(), now=600))
+    def test_stuck_10m_no_lock_layers(self):
+        # floating >=10m, lock not armed, small/adverse move: layer
+        # allowed (stuck path) if vote+trend still aligned.
+        p = pos(be=False, sl=91.0)  # base SL 3xATR5 below entry
+        self.assertTrue(self.ok(p, price=100.5))
+        self.assertTrue(self.ok(p, price=99.0))
+    def test_stuck_near_base_sl_no_layer(self):
+        p = pos(be=False, sl=91.0)
+        self.assertFalse(self.ok(p, price=91.5))  # <0.25 ATR5 to SL
+    def test_stuck_vote_opposite_no_layer(self):
+        p = pos(be=False, sl=91.0)
+        self.assertFalse(self.ok(p, price=99.0, d="short", score=-6))
+        self.assertFalse(self.ok(p, price=99.0, trend="down"))
     def test_near_tp(self): self.assertFalse(self.ok(pos(), price=104.0))
     def test_vote_weak_or_opposite(self):
         self.assertFalse(self.ok(pos(), score=3))
@@ -41,6 +54,15 @@ class LayerGate(unittest.TestCase):
         self.assertIsNone(st["position"])
         self.assertGreater(st["trades"][0]["pnl"], 0)
         self.assertEqual(len(st["trades"][0]["layers"]), 1)
+    def test_stuck_layer_levels(self):
+        st = {"position": pos(be=False, sl=91.0)}
+        ev = bot.maybe_add_layer(st, 99.0, "long", 6, "up", 1000, True)
+        self.assertIn("layer 1", ev)
+        leg = st["position"]["layers"][0]
+        self.assertEqual(leg["lot"], 0.05)
+        self.assertEqual(leg["sl"], 91.0)      # base SL level
+        self.assertEqual(leg["tp"], 104.5)     # base TP
+        self.assertEqual(leg["layer_reason"], "stuck10m")
     def test_short_layer(self):
         p = pos(side="short", sl=99.7, tp=95.5, lock_px=99.7)
         self.assertTrue(self.ok(p, price=97.5, d="short", score=-6, trend="down"))
