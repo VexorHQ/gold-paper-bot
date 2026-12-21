@@ -162,6 +162,67 @@ def mt5_lock_sl(leg, price_open, spread=0.2):
     return round(min(want, price_open - buf), 2)
 
 
+def invisible_live_tickets(hist_raw, tags):
+    """tag -> (position_id, in_deal) for legs opened on MT5 (IN deal)
+    with no OUT deal yet. The position BOOK can be empty while these
+    legs are live on the server (22 Dec 02:26 WIB: 4 opens DONE,
+    book 0, equity frozen) — sync then never pushed the profit-lock
+    SL, so profit legs stayed open on the wide original SL and only
+    the minus SL ever closed them. History is the fallback truth."""
+    out = {}
+    closed_ids = {d.position_id for d in hist_raw or []
+                  if getattr(d, "entry", "") == "OUT"}
+    for d in hist_raw or []:
+        tag = getattr(d, "comment", "")
+        if (tag in tags and getattr(d, "entry", "") == "IN"
+                and d.position_id not in closed_ids):
+            out[tag] = (d.position_id, d)
+    return out
+
+
+def push_sltp_or_close_profit(c, symbol, leg, ticket, price_open,
+                              volume, tick, tag):
+    """Push paper SL/TP (incl. armed profit-lock) to an MT5 leg by
+    ticket, book visibility irrelevant. If price already crossed the
+    TP or the armed lock, or broker rejects the modify while the leg
+    is in profit, CLOSE at market instead of leaving the profit leg
+    on the wide original SL ('minus di-close, profit tidak')."""
+    d = 1 if leg["side"] == "long" else -1
+    want_sl = mt5_lock_sl(leg, price_open,
+                          (tick or {}).get("spread", 0.2))
+    want_tp = round(leg["tp"], 2)
+    px = None
+    if tick:
+        px = tick["bid"] if d > 0 else tick["ask"]
+    in_profit = bool(px and price_open
+                     and (px - float(price_open)) * d > 0)
+    crossed_tp = bool(px and (px - want_tp) * d >= 0)
+    crossed_lock = bool(px and leg.get("be")
+                        and (px - want_sl) * d <= 0)
+    if crossed_tp or crossed_lock:
+        res = c.close_position(symbol, ticket, lots=volume,
+                               pos_type="BUY" if d > 0 else "SELL")
+        if retcode_ok(res) or getattr(res, "retcode", None) == 10036:
+            _GHOST_TICKETS.add(ticket)
+            return f"profit leg ditutup market {tag} (lewat TP/lock): {res}"
+        return f"profit leg close GAGAL {tag}: {res}"
+    res = c.modify_sl_tp(symbol, ticket, sl=want_sl, tp=want_tp)
+    if retcode_ok(res):
+        return f"SL/TP synced {tag}"
+    if getattr(res, "retcode", None) == 10036:
+        _GHOST_TICKETS.add(ticket)
+        return f"sl/tp sync {tag}: sudah tertutup di MT5 (10036)"
+    if in_profit:
+        cres = c.close_position(symbol, ticket, lots=volume,
+                                pos_type="BUY" if d > 0 else "SELL")
+        if retcode_ok(cres) or getattr(cres, "retcode", None) == 10036:
+            _GHOST_TICKETS.add(ticket)
+            return (f"modify ditolak {tag} ({res}); profit ditutup "
+                    f"market: {cres}")
+        return f"modify+close profit GAGAL {tag}: {res} / {cres}"
+    return f"sl/tp sync FAILED {tag}: {res}"
+
+
 def history_cache_ok(prev, balance, cur_tickets, cache_age):
     """Reuse cached deals while nothing closed: an OPEN adds a ticket
     but cannot change deal history, so only a disappeared ticket, a
@@ -800,17 +861,13 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
         st = json.load(f)
     papers = paper_positions(st)
     paper = papers[0] if papers else None
-    # Refresh the position book from the server before deciding: the
-    # book is seeded at login and kept by push frames, which are missed
-    # while feed/bot run — a stale book makes sync open a duplicate.
-    # init_trading refreshes the book from the server: without it a
-    # persistent connection never sees its own new opens (verified
-    # live 22 Dec: paper 4 vs MT5 book 2). Ghost filter above handles
-    # the opposite lag (closed tickets lingering on the book).
-    try:
-        c.init_trading()
-    except Exception:
-        pass
+    # NEVER re-seed the book per cycle: init_trading() replaces the
+    # push-maintained book with a fresh parse, and live 22 Dec 02:26
+    # WIB that parse came back EMPTY while 4 legs were live (opens
+    # DONE, book 0, equity frozen) — every cycle wiped the book, so
+    # matched legs vanished, profit-lock SL was never pushed, and
+    # only the wide original SL closed (minus) legs. The library
+    # seeds once at connect; get_positions() pumps pending pushes.
     real = [p for p in live_positions(c) if getattr(p, "symbol", "") == symbol]
     gs = [p for p in real if str(getattr(p, "comment", "")).startswith(prefix)]
     # Next-entry (22 Dec 2026): floating>=10m opens a new independent
@@ -871,10 +928,6 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
             # disappear; if it does not, skip opening this cycle.
             still = [p]
             for _ in range(4):
-                try:
-                    c.init_trading()
-                except Exception:
-                    pass
                 still = [q for q in live_positions(c) if q.ticket == p.ticket]
                 if not still:
                     break
@@ -928,15 +981,10 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                                   (_tk or {}).get("spread", 0.2))
             if abs((p.sl or 0) - want_sl) > 0.005 or abs((p.tp or 0) - round(leg["tp"], 2)) > 0.005:
                 try:
-                    res = c.modify_sl_tp(symbol, p.ticket, sl=want_sl,
-                                         tp=round(leg["tp"], 2))
-                    if getattr(res, "retcode", None) == 10036:
-                        # Already closed on MT5 (SL/TP hit there):
-                        # ghost it so next sync anti-resurrect closes
-                        # the paper leg and queues the replacement.
-                        _GHOST_TICKETS.add(p.ticket)
-                    events.append(f"SL/TP synced {lt}" if retcode_ok(res)
-                                  else f"sl/tp sync FAILED {lt}: {res}")
+                    events.append(push_sltp_or_close_profit(
+                        c, symbol, leg, p.ticket,
+                        getattr(p, "price_open", 0),
+                        getattr(p, "volume", 0.01), _tk, lt))
                 except Exception as e:
                     events.append(f"sl/tp sync failed {lt}: {e}")
     if paper and len(matched) < len(legs) and stale_failed:
@@ -958,6 +1006,33 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                 _HIST_CACHE.update(ts=time.time(), raw=hist_raw)
             except Exception:
                 pass
+        # Legs live on MT5 but invisible in the book: push SL/TP
+        # (armed profit-lock included) by ticket from history IN
+        # deals. Without this they ride the wide original SL and
+        # only minus ever closes them (22 Dec 02:26 WIB).
+        _invis = invisible_live_tickets(
+            hist_raw, {t for t in leg_tags if t not in matched})
+        _ticket_dirty = False
+        for pos, leg, tag, is_base in leg_rows:
+            if tag not in _invis:
+                continue
+            _ticket, _in = _invis[tag]
+            if leg.get("mt5_ticket") != _ticket:
+                leg["mt5_ticket"] = _ticket
+                _ticket_dirty = True
+            try:
+                events.append(push_sltp_or_close_profit(
+                    c, symbol, leg, _ticket,
+                    getattr(_in, "price", leg.get("entry")),
+                    getattr(_in, "volume", 0.01), tick, tag)
+                    + " (buku MT5 kosong, via history)")
+            except Exception as e:
+                events.append(f"sl/tp invisible-leg failed {tag}: {e}")
+        if _ticket_dirty:
+            tmp = state_path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(st, f)
+            os.replace(tmp, state_path)
         closed_any = False
         for pos, leg, tag, is_base in leg_rows:
             if tag in matched:
@@ -1141,12 +1216,17 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
             if retcode_ok(res):
                 _RECENT_OPENS[lt] = time.time()
                 _record_opened_tag(lt)
+                # Ticket from the order result itself: the book may
+                # never show this leg, ticket is how its lock/TP
+                # still gets pushed/closed later.
+                if getattr(res, "order", None):
+                    leg["mt5_ticket"] = res.order
+                    tmp = state_path + ".tmp"
+                    with open(tmp, "w") as f:
+                        json.dump(st, f)
+                    os.replace(tmp, state_path)
             opened = []
             for _ in range(6):
-                try:
-                    c.init_trading()
-                except Exception:
-                    pass
                 opened = [q for q in live_positions(c)
                           if getattr(q, "symbol", "") == symbol
                           and str(getattr(q, "comment", "")) == lt]
