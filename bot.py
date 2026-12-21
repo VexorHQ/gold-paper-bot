@@ -40,9 +40,11 @@ SYMBOL = os.environ.get("BOT_SYMBOL", "XAUUSDm")
 PAIR_CFG = {
     "XAUUSDm": {"contract": 100.0, "state": "state.json",
                 "market": "market.json", "spread": 0.30, "label": "EMAS",
-                # Gold winrate-75 levels unchanged (18 Dec 2026).
-                "sl_atr5": 1.0, "tp_atr5": 0.35,
-                "be_trig_atr5": 0.18, "lock_atr5": 0.10},
+                # REVERT 22 Dec 2026 (Junes: "kembali ke metode
+                # tadi malam"): gold winrate-75 levels as before the
+                # 21 Dec tightening/layering/parallel rounds.
+                "sl_atr5": 5.0, "tp_atr5": 1.5,
+                "be_trig_atr5": 0.2, "lock_atr5": 0.1},
     "BTCUSDm": {"contract": 1.0, "state": "state_btc.json",
                 "market": "market_btc.json", "spread": 6.4, "label": "BITCOIN",
                 # BTC candidate applied 19 Dec 2026 on Junes ACC
@@ -51,8 +53,8 @@ PAIR_CFG = {
                 # Applies to NEW BTC entries only; open position keeps
                 # its stored SL/TP/lock. Observe 100 opens / max 25
                 # losses on MT5 before calling it proven.
-                "sl_atr5": 0.9, "tp_atr5": 0.35,
-                "be_trig_atr5": 0.22, "lock_atr5": 0.12},
+                "sl_atr5": 4.0, "tp_atr5": 1.5,
+                "be_trig_atr5": 0.5, "lock_atr5": 0.25},
 }
 CFG = PAIR_CFG.get(SYMBOL, PAIR_CFG["XAUUSDm"])
 CONTRACT = CFG["contract"]
@@ -98,7 +100,7 @@ NEXT_ENTRY_MIN_AGE_SEC = 600
 # Below the floor, top-up entries open in the same cycle (full lot,
 # current vote direction, own SL/TP); the 10m bypass and TP/SL
 # replacements still add on top of the floor. Margin cap applies.
-MIN_PARALLEL_POSITIONS = 8
+MIN_PARALLEL_POSITIONS = 1  # revert: single position, no top-up
 # Layering (Junes 22 Dec 2026: max 5): max 5 layers per position
 # over its lifetime,
 # half the base lot each (rounded DOWN to the 0.01 lot step), at
@@ -115,7 +117,7 @@ MIN_PARALLEL_POSITIONS = 8
 # Each layer leg carries its own SL/TP and can exit on them without
 # closing the base; a layer exit queues NO replacement entry and
 # does not refill the lifetime layer quota.
-LAYER_MAX = 5
+LAYER_MAX = 0  # revert: no layering
 LAYER_LOT_FRAC = 0.5
 LAYER_MIN_AGE_SEC = 600        # stuck path only
 LAYER_MIN_GAP_SEC = 600        # between layers of one position
@@ -490,33 +492,15 @@ def arm_profit_lock(pos, hi, lo, armed_ts=None):
     d = 1 if pos["side"] == "long" else -1
     trig = pos["be_trig_px"]
     extreme = hi if d > 0 else lo
-    if not pos.get("be"):
-        if (extreme - trig) * d < 0:
-            return False
-        pos["be"] = True
-        pos["sl"] = pos["lock_px"]
-        if armed_ts is not None:
-            pos["be_armed_ts"] = armed_ts
-    # Trailing: SL follows the favourable extreme at lock_trail
-    # distance, only ever moving in the profit direction, capped
-    # just inside TP (crossing TP itself is a TP exit). A large
-    # floating profit thus ratchets its exit up with price instead
-    # of sitting on the tiny first lock until it round-trips.
-    trail = float(pos.get("lock_trail")
-                  or abs(trig - float(pos.get("lock_px") or trig))
-                  or 0.5 * SPREAD)
-    cand = extreme - d * trail
-    if pos.get("tp") is not None:
-        cand = min(cand, pos["tp"] - 0.01) if d > 0 else max(cand, pos["tp"] + 0.01)
-    if (cand - pos["sl"]) * d > 0.005:
-        pos["sl"] = round(cand, 3)
-        pos["lock_px"] = pos["sl"]
-        if armed_ts is not None:
-            # Ratchet time: bar replay must not apply the new SL to
-            # the part of a bar before it ratcheted.
-            pos["be_armed_ts"] = armed_ts
-        return True
-    return False
+    if pos.get("be"):
+        return False  # fixed lock (revert): no trailing ratchet
+    if (extreme - trig) * d < 0:
+        return False
+    pos["be"] = True
+    pos["sl"] = pos["lock_px"]
+    if armed_ts is not None:
+        pos["be_armed_ts"] = armed_ts
+    return True
 
 def exit_bar_range(d, op, hi, lo):
     """Bar OHLC are MT5 BID prices. MT5 triggers long exits on bid
@@ -741,50 +725,19 @@ def _migrate_legacy_bypass(st, poss):
             p["bypass_10m_done"] = used and p is oldest
 
 def bypass_due_positions(st, now_ts):
-    """Open positions aged >=10m that have not yet opened their own
-    next entry. Each such position earns exactly one bypass."""
-    poss = all_positions(st)
-    _migrate_legacy_bypass(st, poss)
-    return [p for p in poss if not p.get("bypass_10m_done")
-            and now_ts - float(p.get("opened") or 0)
-            >= NEXT_ENTRY_MIN_AGE_SEC]
+    return []  # revert: no floating>=10m bypass
 
 def next_entry_due(st, now_ts):
-    """Flat -> entry now. TP/SL hit queued a replacement -> entry
-    now. Below the parallel floor -> top-up entry now. Otherwise
-    entry now iff some open position has floated >=10m without yet
-    opening its own next entry (per position, Junes 22 Dec 2026 —
-    not once total)."""
-    poss = all_positions(st)
-    if not poss or pending_next_entries(st) > 0:
-        return True
-    if len(poss) < MIN_PARALLEL_POSITIONS:
-        return True
-    return bool(bypass_due_positions(st, now_ts))
+    """Revert 22 Dec 2026 to yesterday-night method: ONE position.
+    Entry only when flat (always-open). No parallel top-up, no
+    floating>=10m bypass, no queued replacement while a position
+    is open — a TP/SL close makes the book flat and the same
+    cycle opens the next single entry."""
+    return not all_positions(st)
 
 def consume_next_entry(st, now_ts=None):
-    """Call just before appending a new entry; records which trigger
-    paid for it and returns the trigger name for log/market path.
-    A TP/SL replacement consumes one queued hit. A bypass marks
-    only the oldest due position as spent — other positions keep
-    their own bypass. Flat is a plain fresh entry."""
-    if pending_next_entries(st) > 0:
-        st["pending_next_entries"] = pending_next_entries(st) - 1
-        return "tp_sl_hit"
-    poss = all_positions(st)
-    if not poss:
-        _migrate_legacy_bypass(st, poss)
-        return "flat"
-    if len(poss) < MIN_PARALLEL_POSITIONS:
-        # Parallel-floor top-up: does not spend any position's
-        # 10m bypass — that still earns its own entry later.
-        return "parallel_topup"
-    due = (bypass_due_positions(st, now_ts) if now_ts is not None
-           else [p for p in poss if not p.get("bypass_10m_done")])
-    if due:
-        oldest = min(due, key=lambda p: float(p.get("opened") or 0))
-        oldest["bypass_10m_done"] = True
-    return "next_entry_10m"
+    st["pending_next_entries"] = 0
+    return "flat"
 
 def make_position(side, entry, atr5, vote_score, opened_ts):
     return {"symbol": SYMBOL, "contract_size": CONTRACT,
@@ -922,10 +875,8 @@ def close_position(st, events, exit_px, reason, when_ts, pos=None):
                          "pnl": round(pnl, 2),
                          "closed": datetime.fromtimestamp(when_ts, timezone.utc).isoformat()})
     st["cooldown_until"] = when_ts + SL_COOLDOWN_SEC if reason == "SL" else 0
-    if reason in ("TP", "SL"):
-        # Each TP/SL hit (profit-lock SL included) queues exactly one
-        # replacement entry; time-exit queues none.
-        st["pending_next_entries"] = pending_next_entries(st) + 1
+    # Revert: no replacement queue; flat alone reopens (same cycle).
+    st["pending_next_entries"] = 0
     events.append(f"closed {pos['side']} {reason} pnl {pnl:+.2f}")
     # Remove by identity: equality could remove a different entry
     # whose dict happens to compare equal.
@@ -1235,7 +1186,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         "levels_atr5": {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5},
         "profit_goal": PROFIT_GOAL, "profit_cap_pct": PROFIT_CAP_PCT, "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
-        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "min_parallel_positions": MIN_PARALLEL_POSITIONS, "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": f"min {MIN_PARALLEL_POSITIONS} posisi paralel (di bawah itu langsung top-up); tiap posisi floating>=10m buka entry baru sendiri (posisi lama tidak ditutup); hit TP/SL buka entry pengganti di siklus yang sama", "layer_rule": f"maks {LAYER_MAX} layer/posisi seumur posisi, lot setengah dasar, jeda antar-layer 10m, maks 1 layer/siklus; jalur profit-lock (vote>=4+tren searah) atau stuck>=10m; SL/TP tiap layer sendiri",
+        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "min_parallel_positions": MIN_PARALLEL_POSITIONS, "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": "metode tadi malam: 1 posisi saja, selalu open saat flat; tanpa layer/paralel/bypass", "layer_rule": "layer dimatikan (metode tadi malam)",
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     _sel = pair_selection(); _pair_ok = pair_enabled()
@@ -1263,14 +1214,14 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                   + (f" — butuh ±Rp{_m_need:,.0f} > free margin Rp{_m_free:,.0f}; entry ditahan sampai margin bebas"
                      if _m_need is not None and _m_free is not None
                      else " — data margin basi/tidak tersedia; entry ditahan")),_m_ok),
-      ("posisi",("%d posisi terbuka (target min %d paralel) — tiap posisi floating >=10m buka entry baru sendiri (posisi lama tidak ditutup); hit TP/SL buka entry pengganti di siklus yang sama"
-                 % (len(all_positions(st)), MIN_PARALLEL_POSITIONS)) if all_positions(st) else "Flat — langsung open posisi run ini",True),
-      ("layer",f"Layer {sn['layers']} terbuka, maks {LAYER_MAX}/posisi (lot setengah dasar, jeda 10m, maks 1/siklus) — jalur kunci-profit+vote/tren searah atau stuck>=10m, SL/TP tiap layer sendiri",True),
+      ("posisi",("%d posisi terbuka — metode tadi malam: tunggu tutup (SL/TP/lock/time-exit), lalu open 1 posisi baru"
+                 % len(all_positions(st))) if all_positions(st) else "Flat — langsung open posisi run ini",True),
+      ("layer",f"Layer dimatikan — {sn['layers']} layer lama tersisa sampai tutup sendiri",True),
       ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
       ("tujuan","Tujuan: profit sebanyak-banyaknya — tanpa cap/halt 20–50%",True),
     ]
     sn["reasons"]=[{"k":k,"label":l,"ok":bool(o)} for k,l,o in reasons]
-    sn["main_reason"]=(f"{len(all_positions(st))} posisi terbuka — tiap posisi floating >=10m buka entry baru sendiri; hit TP/SL buka pengganti" if all_positions(st)
+    sn["main_reason"]=(f"{len(all_positions(st))} posisi terbuka — metode tadi malam, entry baru hanya saat flat" if all_positions(st)
                        else next((l for k,l,o in reasons if not o),
                                  "Flat + START — arah dianalisis, posisi langsung dibuka"))
     st.pop("_indicators", None)

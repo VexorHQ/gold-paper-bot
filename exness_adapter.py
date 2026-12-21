@@ -181,23 +181,10 @@ def invisible_live_tickets(hist_raw, tags):
 
 
 def queue_replacement_for_base_close(st, reason):
-    """Queue one replacement for a base position closed on MT5.
-
-    TP/SL comments are only part of the exits: the adapter itself
-    market-closes profit legs (crossed TP/lock, modify rejected),
-    and those OUT deals carry no '[tp' comment, so they reconciled
-    as 'MT5-closed' and queued NO replacement. Each such close
-    shrank the parallel count by one until a single position was
-    left (22 Dec 02:41 WIB). Every base close gets a replacement;
-    layer closes never call this."""
-    if reason not in ("TP", "SL", "MT5-closed"):
-        return False
-    try:
-        st["pending_next_entries"] = max(
-            0, int(st.get("pending_next_entries") or 0)) + 1
-    except Exception:
-        st["pending_next_entries"] = 1
-    return True
+    """Revert 22 Dec 2026: no replacement queue. Single-position
+    method reopens only when flat, in the same cycle."""
+    st["pending_next_entries"] = 0
+    return False
 
 
 def crossed_tp(leg, tick):

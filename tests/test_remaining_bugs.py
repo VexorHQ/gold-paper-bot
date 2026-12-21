@@ -22,13 +22,15 @@ def _pos(**kw):
          "contract_size": 100}
     p.update(kw); return p
 
-def test_layer_profit_sl_too_close_blocked():
+def test_layer_profit_sl_too_close_blocked(monkeypatch):
+    monkeypatch.setattr(bot, "LAYER_MAX", 5)
     # price 3619.6, lock 3619.8: distance 0.2 < max(.35,.36)
     ok, why = bot.layer_allowed(_pos(), 3619.6, "short", -14, "down",
                                 100000, True)
     assert not ok and "dekat" in why
 
-def test_layer_gap_survives_closed_layer():
+def test_layer_gap_survives_closed_layer(monkeypatch):
+    monkeypatch.setattr(bot, "LAYER_MAX", 5)
     p = _pos(last_layer_opened=99900)
     ok, why = bot.layer_allowed(p, 3618.0, "short", -14, "down",
                                 100000, True)

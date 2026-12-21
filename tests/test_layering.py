@@ -20,8 +20,12 @@ def st_of(*poss):
             "equity": 5000000.0, "trades": []}
 
 class LayerGate(unittest.TestCase):
-    def test_max_is_five_half_lot(self):
-        self.assertEqual(bot.LAYER_MAX, 5)
+    def setUp(self):
+        self._lm = bot.LAYER_MAX; bot.LAYER_MAX = 5  # gate logic unit
+    def tearDown(self):
+        bot.LAYER_MAX = self._lm
+    def test_max_is_zero_after_revert_half_lot(self):
+        self.assertEqual(self._lm, 0)  # revert: layering off
         self.assertEqual(bot.layer_lot(pos()), 0.05)          # 0.10/2
         self.assertEqual(bot.layer_lot(pos(units=5.0)), 0.02)  # 0.05/2 floor
         self.assertEqual(bot.layer_lot(pos(units=1.0)), 0.01)  # demo min
@@ -157,17 +161,13 @@ class LayerProcessSameCycle(unittest.TestCase):
              bot.record_entry, bot.MIN_PARALLEL_POSITIONS) = saved
         return st, events
 
-    def test_stuck_layer_same_cycle_as_bypass_entry(self):
-        # floating >=10m: independent next entry AND layer 1 open in
-        # the SAME process cycle (no close/open delay), old stays.
+    def test_stuck_no_layer_no_bypass_after_revert(self):
         old = pos(age=601, bypass_10m_done=False)
         st, events = self._run([old], price=97.0)
-        self.assertEqual(len(st["positions"]), 2)
-        self.assertEqual(len(old["layers"]), 1)
-        self.assertTrue(any("layer 1/5" in e for e in events))
-        self.assertTrue(any("next entry" in e for e in events))
-        self.assertEqual(st["snapshot"]["layer_max"], 5)
-        self.assertEqual(st["snapshot"]["layers"], 1)
+        self.assertEqual(len(st["positions"]), 1)
+        self.assertEqual(len(old["layers"]), 0)
+        self.assertEqual(st["snapshot"]["layer_max"], 0)
+        self.assertEqual(st["snapshot"]["layers"], 0)
 
     def test_layer_sl_exit_live_base_stays_no_replacement(self):
         leg = {"side": "long", "layer": 1, "age": 3600, "entry": 98.0,
