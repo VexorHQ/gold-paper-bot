@@ -17,31 +17,54 @@ class NextEntryGate(unittest.TestCase):
         st = {"position": pos(opened=1000)}
         self.assertFalse(bot.next_entry_due(st, 1599))
         self.assertTrue(bot.next_entry_due(st, 1600))
-    def test_10m_bypass_once_not_recurring(self):
-        # bypass already spent: however long entries float, no new
-        # entry from the timer — only a TP/SL hit queues one
-        st = {"positions": [pos(opened=0), pos(opened=600)],
-              "position": None, "next_entry_10m_used": True}
-        self.assertFalse(bot.next_entry_due(st, 600 + 3600))
+    def test_bypass_per_position_not_once_total(self):
+        # first position already spent its bypass; the second one
+        # earns its OWN bypass once it floats >=10m
+        a = pos(opened=0, bypass_10m_done=True)
+        b = pos(opened=600, bypass_10m_done=False)
+        st = {"positions": [a, b], "position": None}
+        self.assertFalse(bot.next_entry_due(st, 1199))
+        self.assertTrue(bot.next_entry_due(st, 1200))
+        self.assertEqual(bot.consume_next_entry(st, 1200),
+                         "next_entry_10m")
+        self.assertTrue(b["bypass_10m_done"])
+        # both spent: no timer entry however long they float,
+        # only a TP/SL hit queues one
+        self.assertFalse(bot.next_entry_due(st, 1200 + 3600))
         st["pending_next_entries"] = 1
-        self.assertTrue(bot.next_entry_due(st, 600 + 3600))
-    def test_legacy_two_entries_means_bypass_spent(self):
-        st = {"positions": [pos(opened=0), pos(opened=600)],
-              "position": None}
-        self.assertTrue(bot.next_entry_10m_used(st))
-        self.assertFalse(bot.next_entry_due(st, 600 + 3600))
+        self.assertTrue(bot.next_entry_due(st, 1200 + 3600))
+    def test_each_due_position_opens_one(self):
+        a, b = pos(opened=0), pos(opened=60)
+        st = {"positions": [a, b], "position": None}
+        self.assertEqual(len(bot.bypass_due_positions(st, 3600)), 2)
+        bot.consume_next_entry(st, 3600)
+        self.assertTrue(a["bypass_10m_done"])       # oldest first
+        self.assertFalse(b.get("bypass_10m_done"))  # b still due
+        self.assertTrue(bot.next_entry_due(st, 3600))
+        bot.consume_next_entry(st, 3600)
+        self.assertFalse(bot.next_entry_due(st, 3600))
+    def test_legacy_global_flag_migrates_to_oldest_only(self):
+        a, b = pos(opened=0), pos(opened=600)
+        st = {"positions": [a, b], "position": None,
+              "next_entry_10m_used": True}
+        # a spent the old once-bypass; b still owns its own
+        self.assertTrue(bot.next_entry_due(st, 1200))
+        self.assertTrue(a["bypass_10m_done"])
+        self.assertFalse(b["bypass_10m_done"])
+        self.assertNotIn("next_entry_10m_used", st)
     def test_consume_triggers(self):
-        st = {"positions": [pos(opened=0)], "position": None}
-        self.assertEqual(bot.consume_next_entry(st),
-                         "next_entry_10m_once")
-        self.assertTrue(st["next_entry_10m_used"])
+        a = pos(opened=0)
+        st = {"positions": [a], "position": None}
+        self.assertEqual(bot.consume_next_entry(st, 600),
+                         "next_entry_10m")
+        self.assertTrue(a["bypass_10m_done"])
         st["pending_next_entries"] = 2
-        self.assertEqual(bot.consume_next_entry(st), "tp_sl_hit")
+        self.assertEqual(bot.consume_next_entry(st, 600), "tp_sl_hit")
         self.assertEqual(st["pending_next_entries"], 1)
         flat = {"positions": [], "position": None,
                 "next_entry_10m_used": True}
         self.assertEqual(bot.consume_next_entry(flat), "flat")
-        self.assertFalse(flat["next_entry_10m_used"])
+        self.assertNotIn("next_entry_10m_used", flat)
     def test_legacy_state_normalizes(self):
         st = {"position": pos()}
         self.assertEqual(len(bot.all_positions(st)), 1)
@@ -70,7 +93,8 @@ class NextEntryProcess(unittest.TestCase):
               for i in range(300)]
         now = cs[-1][0] + 90
         old = pos(opened=int(now - age), **old_kw)
-        poss = [old] + [pos(opened=int(now - 3600), **kw)
+        poss = [old] + [pos(**{"opened": int(now - 3600),
+                               "bypass_10m_done": True, **kw})
                         for kw in extra_positions]
         st = {"equity": 5000000.0, "start_equity": 5000000.0,
               "position": old, "positions": poss, "trades": [],
@@ -96,9 +120,10 @@ class NextEntryProcess(unittest.TestCase):
         self.assertEqual(len(st["positions"]), 2)
         # old floating position is NOT closed
         self.assertEqual(st["trades"], [])
-        self.assertTrue(st["next_entry_10m_used"])
+        self.assertTrue(st["positions"][0]["bypass_10m_done"])
         new = st["positions"][1]
-        self.assertEqual(new["entry_trigger"], "next_entry_10m_once")
+        self.assertEqual(new["entry_trigger"], "next_entry_10m")
+        self.assertFalse(new["bypass_10m_done"])  # owns its own
         self.assertEqual(new["layers"], [])          # bukan layer
         self.assertEqual(new["units"], bot.lot_setting() * bot.CONTRACT)
         self.assertNotEqual(new["entry_id"],
@@ -110,11 +135,21 @@ class NextEntryProcess(unittest.TestCase):
     def test_floating_under_10m_no_next_entry(self):
         st, _ = self._run(599)
         self.assertEqual(len(st["positions"]), 1)
-    def test_after_bypass_floating_long_no_recurring_entry(self):
-        st, _ = self._run(7200,
-                          state_extra={"next_entry_10m_used": True})
+    def test_spent_position_no_recurring_entry_for_itself(self):
+        st, _ = self._run(7200, bypass_10m_done=True)
         self.assertEqual(len(st["positions"]), 1)
         self.assertEqual(st["trades"], [])
+    def test_second_position_earns_own_bypass(self):
+        # old spent its bypass long ago; the newer entry floating
+        # >=10m opens the next entry — not once total
+        st, events = self._run(
+            7200, bypass_10m_done=True,
+            extra_positions=[{"bypass_10m_done": False}])
+        self.assertEqual(len(st["positions"]), 3)
+        self.assertEqual(st["trades"], [])  # nothing closed
+        self.assertEqual(st["positions"][2]["entry_trigger"],
+                         "next_entry_10m")
+        self.assertTrue(st["positions"][1]["bypass_10m_done"])
     def test_tp_hit_opens_replacement_entry(self):
         # old hits TP at live price 100 while the other entry stays
         # open; exactly one independent replacement opens
@@ -122,7 +157,7 @@ class NextEntryProcess(unittest.TestCase):
             3600, tp=100.0,
             extra_positions=[{"sl": 50.0, "tp": 150.0,
                               "be_trig_px": 100.2}],
-            state_extra={"next_entry_10m_used": True})
+            bypass_10m_done=True)
         self.assertEqual([t["reason"] for t in st["trades"]], ["TP"])
         self.assertEqual(len(st["positions"]), 2)
         self.assertEqual(bot.pending_next_entries(st), 0)
