@@ -88,8 +88,8 @@ RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
 # TP/SL queues one replacement entry (incl. profit-lock SL and
 # MT5-first hits via the adapter). Flat always opens.
 NEXT_ENTRY_MIN_AGE_SEC = 600
-# Layering re-enabled moderately (Junes 22 Dec 2026: layer too few,
-# increase, not over): max 2 layers per position over its lifetime,
+# Layering (Junes 22 Dec 2026: max 5): max 5 layers per position
+# over its lifetime,
 # half the base lot each (rounded DOWN to the 0.01 lot step), at
 # most one new layer per cycle across all positions, >=10m between
 # layers of the same position. Two paths (as previously implemented,
@@ -104,7 +104,7 @@ NEXT_ENTRY_MIN_AGE_SEC = 600
 # Each layer leg carries its own SL/TP and can exit on them without
 # closing the base; a layer exit queues NO replacement entry and
 # does not refill the lifetime layer quota.
-LAYER_MAX = 2
+LAYER_MAX = 5
 LAYER_LOT_FRAC = 0.5
 LAYER_MIN_AGE_SEC = 600        # stuck path only
 LAYER_MIN_GAP_SEC = 600        # between layers of one position

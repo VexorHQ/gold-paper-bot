@@ -20,8 +20,8 @@ def st_of(*poss):
             "equity": 5000000.0, "trades": []}
 
 class LayerGate(unittest.TestCase):
-    def test_max_is_two_half_lot(self):
-        self.assertEqual(bot.LAYER_MAX, 2)
+    def test_max_is_five_half_lot(self):
+        self.assertEqual(bot.LAYER_MAX, 5)
         self.assertEqual(bot.layer_lot(pos()), 0.05)          # 0.10/2
         self.assertEqual(bot.layer_lot(pos(units=5.0)), 0.02)  # 0.05/2 floor
         self.assertEqual(bot.layer_lot(pos(units=1.0)), 0.01)  # demo min
@@ -50,18 +50,21 @@ class LayerGate(unittest.TestCase):
         # hugging base SL (<0.25 ATR5 away): skip
         self.assertFalse(bot.layer_allowed(p, 92.0, "short", -8, "down", 600, True)[0])
 
-    def test_gap_and_lifetime_max_two(self):
+    def test_gap_and_lifetime_max_five(self):
         p = pos(opened=0)
         st = st_of(p)
         ev = bot.maybe_add_layer(st, 97.0, "short", -8, "down", 600, True)
-        self.assertIn("layer 1/2", ev)
+        self.assertIn("layer 1/5", ev)
         # second layer blocked by 10m gap, allowed after it
         self.assertIsNone(bot.maybe_add_layer(st, 97.0, "short", -8, "down", 1199, True))
         ev = bot.maybe_add_layer(st, 97.0, "short", -8, "down", 1200, True)
-        self.assertIn("layer 2/2", ev)
-        self.assertEqual([l["layer"] for l in p["layers"]], [1, 2])
-        self.assertEqual([l["lot"] for l in p["layers"]], [0.05, 0.05])
-        # third never, however long it floats
+        self.assertIn("layer 2/5", ev)
+        for t, n in ((1800, 3), (2400, 4), (3000, 5)):
+            ev = bot.maybe_add_layer(st, 97.0, "short", -8, "down", t, True)
+            self.assertIn(f"layer {n}/5", ev)
+        self.assertEqual([l["layer"] for l in p["layers"]], [1, 2, 3, 4, 5])
+        self.assertEqual([l["lot"] for l in p["layers"]], [0.05] * 5)
+        # sixth never, however long it floats
         self.assertIsNone(bot.maybe_add_layer(st, 97.0, "short", -8, "down", 99999, True))
         # layer SL/TP: stuck -> base SL / base TP, own fields present
         for l in p["layers"]:
@@ -92,17 +95,16 @@ class LayerGate(unittest.TestCase):
         del p["layers_opened"]  # legacy state has no counter
         st = st_of(p)
         ev = bot.maybe_add_layer(st, 97.0, "short", -8, "down", 3600, True)
-        self.assertIn("layer 2/2", ev)
-        self.assertIsNone(bot.maybe_add_layer(st, 97.0, "short", -8, "down", 99999, True))
+        self.assertIn("layer 2/5", ev)  # legacy layer counts toward max 5
 
     def test_layer_exit_no_replacement_no_refill(self):
         p = pos(opened=0)
         st = st_of(p)
-        bot.maybe_add_layer(st, 97.0, "short", -8, "down", 600, True)
-        bot.maybe_add_layer(st, 97.0, "short", -8, "down", 1200, True)
+        for t in (600, 1200, 1800, 2400, 3000):
+            bot.maybe_add_layer(st, 97.0, "short", -8, "down", t, True)
         leg = p["layers"][0]
-        bot.close_layer_leg(st, [], p, leg, 90.0, "SL", 1800)
-        self.assertEqual(len(p["layers"]), 1)          # base stays open
+        bot.close_layer_leg(st, [], p, leg, 90.0, "SL", 3600)
+        self.assertEqual(len(p["layers"]), 4)          # base stays open
         self.assertEqual(bot.pending_next_entries(st), 0)  # no replacement
         self.assertEqual(st["trades"][0]["reason"], "layer 1 SL")
         # quota spent: exited layer is not refilled
@@ -161,9 +163,9 @@ class LayerProcessSameCycle(unittest.TestCase):
         st, events = self._run([old], price=97.0)
         self.assertEqual(len(st["positions"]), 2)
         self.assertEqual(len(old["layers"]), 1)
-        self.assertTrue(any("layer 1/2" in e for e in events))
+        self.assertTrue(any("layer 1/5" in e for e in events))
         self.assertTrue(any("next entry" in e for e in events))
-        self.assertEqual(st["snapshot"]["layer_max"], 2)
+        self.assertEqual(st["snapshot"]["layer_max"], 5)
         self.assertEqual(st["snapshot"]["layers"], 1)
 
     def test_layer_sl_exit_live_base_stays_no_replacement(self):
