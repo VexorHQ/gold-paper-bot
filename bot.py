@@ -91,6 +91,14 @@ RSI_LONG_MIN, RSI_LONG_MAX = 45, 75
 # TP/SL queues one replacement entry (incl. profit-lock SL and
 # MT5-first hits via the adapter). Flat always opens.
 NEXT_ENTRY_MIN_AGE_SEC = 600
+# Parallel floor (Junes 22 Dec 2026 "terlalu sedikit" at 4 open):
+# keep at least this many independent base positions open. Growth
+# used to come only from the per-position 10m bypass while TP/SL
+# replacements merely maintained the count, so the book sat at 4.
+# Below the floor, top-up entries open in the same cycle (full lot,
+# current vote direction, own SL/TP); the 10m bypass and TP/SL
+# replacements still add on top of the floor. Margin cap applies.
+MIN_PARALLEL_POSITIONS = 8
 # Layering (Junes 22 Dec 2026: max 5): max 5 layers per position
 # over its lifetime,
 # half the base lot each (rounded DOWN to the 0.01 lot step), at
@@ -743,11 +751,14 @@ def bypass_due_positions(st, now_ts):
 
 def next_entry_due(st, now_ts):
     """Flat -> entry now. TP/SL hit queued a replacement -> entry
-    now. Otherwise entry now iff some open position has floated
-    >=10m without yet opening its own next entry (per position,
-    Junes 22 Dec 2026 — not once total)."""
+    now. Below the parallel floor -> top-up entry now. Otherwise
+    entry now iff some open position has floated >=10m without yet
+    opening its own next entry (per position, Junes 22 Dec 2026 —
+    not once total)."""
     poss = all_positions(st)
     if not poss or pending_next_entries(st) > 0:
+        return True
+    if len(poss) < MIN_PARALLEL_POSITIONS:
         return True
     return bool(bypass_due_positions(st, now_ts))
 
@@ -764,6 +775,10 @@ def consume_next_entry(st, now_ts=None):
     if not poss:
         _migrate_legacy_bypass(st, poss)
         return "flat"
+    if len(poss) < MIN_PARALLEL_POSITIONS:
+        # Parallel-floor top-up: does not spend any position's
+        # 10m bypass — that still earns its own entry later.
+        return "parallel_topup"
     due = (bypass_due_positions(st, now_ts) if now_ts is not None
            else [p for p in poss if not p.get("bypass_10m_done")])
     if due:
@@ -1025,10 +1040,12 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                 cs[:i+1], [c for c in m5 if c[0] <= t])
             # Analyze direction first; indicator vote is authoritative.
             sig = _vd
-        # Accuracy/no-delay: queued TP/SL replacement or 10m bypass
-        # opens ONLY in live block (live bid/ask+vote), never
-        # backdated to a replayed bar close.
+        # Accuracy/no-delay: queued TP/SL replacement, 10m bypass
+        # or parallel-floor top-up opens ONLY in live block (live
+        # bid/ask+vote), never backdated to a replayed bar close.
+        # In-loop replay entry is the flat case only.
         if (sig != "none" and next_entry_due(st, bar_end)
+                and not all_positions(st)
                 and pending_next_entries(st) == 0
                 and not bypass_due_positions(st, bar_end)
                 and a[i] > 0 and bot_enabled() and pair_enabled() and margin_ok(cl) and SOURCE.startswith("Exness") and now_ts - MARKET_TS < 45):
@@ -1158,6 +1175,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         st["entries_today"] += 1
         signal = ind_dir
         _label = {"tp_sl_hit": "next entry (hit TP/SL) ",
+                  "parallel_topup": "entry paralel (target min %d) " % MIN_PARALLEL_POSITIONS,
                   "next_entry_10m":
                   "next entry (floating>=10m per posisi) "}.get(_trigger, "")
         events.append(f"opened {_label}{ind_dir} @ {entry:.2f} sl {new_pos['sl']:.2f} tp {new_pos['tp']:.2f} w75 vote {ind_score:+d}")
@@ -1217,7 +1235,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         "levels_atr5": {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5},
         "profit_goal": PROFIT_GOAL, "profit_cap_pct": PROFIT_CAP_PCT, "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
-        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": "tiap posisi floating>=10m buka entry baru sendiri (posisi lama tidak ditutup); hit TP/SL juga buka entry pengganti di siklus yang sama", "layer_rule": f"maks {LAYER_MAX} layer/posisi seumur posisi, lot setengah dasar, jeda antar-layer 10m, maks 1 layer/siklus; jalur profit-lock (vote>=4+tren searah) atau stuck>=10m; SL/TP tiap layer sendiri",
+        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "min_parallel_positions": MIN_PARALLEL_POSITIONS, "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": f"min {MIN_PARALLEL_POSITIONS} posisi paralel (di bawah itu langsung top-up); tiap posisi floating>=10m buka entry baru sendiri (posisi lama tidak ditutup); hit TP/SL buka entry pengganti di siklus yang sama", "layer_rule": f"maks {LAYER_MAX} layer/posisi seumur posisi, lot setengah dasar, jeda antar-layer 10m, maks 1 layer/siklus; jalur profit-lock (vote>=4+tren searah) atau stuck>=10m; SL/TP tiap layer sendiri",
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     _sel = pair_selection(); _pair_ok = pair_enabled()
@@ -1245,8 +1263,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                   + (f" — butuh ±Rp{_m_need:,.0f} > free margin Rp{_m_free:,.0f}; entry ditahan sampai margin bebas"
                      if _m_need is not None and _m_free is not None
                      else " — data margin basi/tidak tersedia; entry ditahan")),_m_ok),
-      ("posisi",("%d posisi terbuka — tiap posisi floating >=10m buka entry baru sendiri (posisi lama tidak ditutup); hit TP/SL buka entry pengganti di siklus yang sama"
-                 % len(all_positions(st))) if all_positions(st) else "Flat — langsung open posisi run ini",True),
+      ("posisi",("%d posisi terbuka (target min %d paralel) — tiap posisi floating >=10m buka entry baru sendiri (posisi lama tidak ditutup); hit TP/SL buka entry pengganti di siklus yang sama"
+                 % (len(all_positions(st)), MIN_PARALLEL_POSITIONS)) if all_positions(st) else "Flat — langsung open posisi run ini",True),
       ("layer",f"Layer {sn['layers']} terbuka, maks {LAYER_MAX}/posisi (lot setengah dasar, jeda 10m, maks 1/siklus) — jalur kunci-profit+vote/tren searah atau stuck>=10m, SL/TP tiap layer sendiri",True),
       ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
       ("tujuan","Tujuan: profit sebanyak-banyaknya — tanpa cap/halt 20–50%",True),

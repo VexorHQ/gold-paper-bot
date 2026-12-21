@@ -140,7 +140,8 @@ class LayerProcessSameCycle(unittest.TestCase):
               "last_bar": cs[-1][0]}
         saved = (bot.bot_enabled, bot.pair_enabled, bot.margin_ok,
                  bot.margin_status, bot.SOURCE, bot.MARKET_TS,
-                 bot.record_entry)
+                 bot.record_entry, bot.MIN_PARALLEL_POSITIONS)
+        bot.MIN_PARALLEL_POSITIONS = 0  # isolate layer/bypass logic
         bot.bot_enabled = lambda: True
         bot.pair_enabled = lambda: True
         bot.margin_ok = lambda price: True
@@ -153,7 +154,7 @@ class LayerProcessSameCycle(unittest.TestCase):
         finally:
             (bot.bot_enabled, bot.pair_enabled, bot.margin_ok,
              bot.margin_status, bot.SOURCE, bot.MARKET_TS,
-             bot.record_entry) = saved
+             bot.record_entry, bot.MIN_PARALLEL_POSITIONS) = saved
         return st, events
 
     def test_stuck_layer_same_cycle_as_bypass_entry(self):

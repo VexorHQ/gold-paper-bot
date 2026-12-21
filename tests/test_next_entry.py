@@ -11,6 +11,11 @@ def pos(**kw):
     p.update(kw); return p
 
 class NextEntryGate(unittest.TestCase):
+    def setUp(self):
+        self._floor = bot.MIN_PARALLEL_POSITIONS
+        bot.MIN_PARALLEL_POSITIONS = 0  # isolate bypass/pending logic
+    def tearDown(self):
+        bot.MIN_PARALLEL_POSITIONS = self._floor
     def test_flat_due(self):
         self.assertTrue(bot.next_entry_due({"position": None}, 0))
     def test_under_10min_not_due(self):
@@ -88,7 +93,7 @@ class NextEntryGate(unittest.TestCase):
         self.assertEqual(bot.pending_next_entries(st), 0)
 
 class NextEntryProcess(unittest.TestCase):
-    def _run(self, age, extra_positions=(), state_extra=None, **old_kw):
+    def _run(self, age, extra_positions=(), state_extra=None, floor=0, **old_kw):
         cs = [(1700000000 + i * 60, 100.0, 100.5, 99.5, 100.0, 10)
               for i in range(300)]
         now = cs[-1][0] + 90
@@ -103,7 +108,10 @@ class NextEntryProcess(unittest.TestCase):
               "last_bar": cs[-1][0]}
         st.update(state_extra or {})
         saved = (bot.bot_enabled, bot.pair_enabled, bot.margin_ok,
-                 bot.SOURCE, bot.MARKET_TS, bot.record_entry)
+                 bot.SOURCE, bot.MARKET_TS, bot.record_entry,
+                 bot.MIN_PARALLEL_POSITIONS, bot.margin_status)
+        bot.MIN_PARALLEL_POSITIONS = floor
+        bot.margin_status = lambda price, lot=None: (True, 1.0, 1e12)
         bot.bot_enabled = lambda: True
         bot.pair_enabled = lambda: True
         bot.margin_ok = lambda price: True
@@ -113,7 +121,8 @@ class NextEntryProcess(unittest.TestCase):
             events, _ = bot.process(st, cs, 100.0, now, cs)
         finally:
             (bot.bot_enabled, bot.pair_enabled, bot.margin_ok,
-             bot.SOURCE, bot.MARKET_TS, bot.record_entry) = saved
+             bot.SOURCE, bot.MARKET_TS, bot.record_entry,
+             bot.MIN_PARALLEL_POSITIONS, bot.margin_status) = saved
         return st, events
     def test_floating_10m_opens_next_independent_entry(self):
         st, events = self._run(601)
@@ -179,6 +188,35 @@ class NextEntryProcess(unittest.TestCase):
         self.assertTrue(all(p["entry_trigger"] == "tp_sl_hit"
                             for p in st["positions"][1:]))
 
+    def test_parallel_floor_tops_up_to_eight_same_cycle(self):
+        # Junes 22 Dec "terlalu sedikit" at 4 open: floor 8 fills
+        # the remaining slots in ONE cycle, old positions stay,
+        # top-up does not spend their 10m bypass.
+        st, events = self._run(
+            3600, bypass_10m_done=True, floor=8,
+            extra_positions=[{}, {}, {}])
+        self.assertEqual(len(st["positions"]), 8)
+        self.assertEqual(st["trades"], [])
+        new = st["positions"][4:]
+        self.assertTrue(all(p["entry_trigger"] == "parallel_topup"
+                            for p in new))
+        self.assertEqual(len({p["entry_id"] for p in new}), 4)
+        self.assertEqual(st["snapshot"]["min_parallel_positions"], 8)
+        self.assertEqual(st["snapshot"]["positions_open"], 8)
+    def test_parallel_floor_default_is_eight(self):
+        self.assertEqual(bot.MIN_PARALLEL_POSITIONS, 8)
+        st = {"positions": [pos(opened=i, entry_id=f"{i}-long",
+                                opened_iso=f"iso-{i}")
+                            for i in range(4)],
+              "position": None}
+        self.assertTrue(bot.next_entry_due(st, 60))  # under floor
+        self.assertEqual(bot.consume_next_entry(st, 60),
+                         "parallel_topup")
+        st["positions"] = [pos(opened=i, entry_id=f"{i}-long",
+                               opened_iso=f"iso-{i}",
+                               bypass_10m_done=True)
+                           for i in range(8)]
+        self.assertFalse(bot.next_entry_due(st, 60))  # at floor
     def test_mt5_closed_base_queues_replacement(self):
         # Adapter market-closes profit legs (crossed TP/lock); the
         # OUT deal has no '[tp' comment -> 'MT5-closed'. That used
