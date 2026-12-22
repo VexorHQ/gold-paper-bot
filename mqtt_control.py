@@ -6,7 +6,7 @@ this module reads the retained value each bot run through the VM egress
 proxy (HTTP CONNECT -> TLS -> WebSocket -> MQTT 3.1.1), stdlib only.
 No token for the user; topic carries an unguessable suffix.
 """
-import base64, hashlib, json, os, socket, ssl, struct, sys, time
+import base64, hashlib, json, os, socket, ssl, struct, sys, threading, time
 from urllib.parse import urlparse, unquote
 
 TOPIC = "goldscalper/vexor/control/9f3ka7x2q8"
@@ -142,44 +142,72 @@ def publish(value, topic=TOPIC):
         return ",".join(ok)
     raise IOError(f"publish failed: {last}")
 
+# Persistent dashboard publisher (22 Dec 2026, Junes: "pastikan tidak
+# ada delay"): opening a fresh proxy+TLS+WS+MQTT connection for every
+# snapshot added 1-3.6s to each adapter cycle, so the web lagged MT5
+# by a full cycle. Reuse ONE connection; reconnect only on failure.
+_PUB = {"ws": None, "host": None, "last_ping": 0.0, "buf": b""}
+_PUB_LOCK = threading.Lock()
+
+def _pub_drop():
+    try:
+        _PUB["ws"].sock.close()
+    except Exception:
+        pass
+    _PUB.update(ws=None, host=None, buf=b"")
+
+def _publish_json_once(ws, data, topic):
+    # QoS1 retained + PUBACK: QoS0 + immediate disconnect could lose
+    # the retained dashboard payload, leaving a fresh page with
+    # minutes-old balance/equity (22 Dec 2026).
+    pid = 1 + int(time.time() * 1000) % 60000
+    ws.send(_packet(0x33, _str(topic) + struct.pack(">H", pid) + data))
+    ws.sock.settimeout(3)
+    deadline = time.time() + 3
+    buf = _PUB["buf"]
+    while time.time() < deadline:
+        buf += ws.recv()
+        while len(buf) >= 2:
+            mult, rl, i = 1, 0, 1
+            while i < len(buf):
+                rl += (buf[i] & 0x7F) * mult; mult *= 128; i += 1
+                if not buf[i-1] & 0x80: break
+            if len(buf) < i + rl: break
+            pkt, buf = buf[:i+rl], buf[i+rl:]
+            if pkt[0] >> 4 == 4 and len(pkt) >= i + 2 and \
+                    struct.unpack(">H", pkt[i:i+2])[0] == pid:
+                _PUB["buf"] = buf
+                return
+    _PUB["buf"] = buf
+    raise IOError("dashboard publish PUBACK timeout")
+
 def publish_json(payload, topic=DASH_TOPIC):
-    """Retained JSON publish to the fastest broker only (dashboard stream).
-    Returns broker host; raises if every broker fails."""
+    """Retained JSON publish over a persistent connection (dashboard
+    stream). Returns broker host; raises if every broker fails."""
     data = payload if isinstance(payload, (bytes, str)) else json.dumps(payload)
     if isinstance(data, str):
         data = data.encode()
     last = None
-    for host, port, path in BROKERS[:2]:
-        try:
-            ws = WS(host, port, path); _connect(ws)
-            # QoS1 retained + PUBACK: QoS0 + immediate disconnect could
-            # lose the retained dashboard payload, leaving a fresh page
-            # with minutes-old balance/equity (22 Dec 2026).
-            pid = 1 + int(time.time() * 1000) % 60000
-            ws.send(_packet(0x33, _str(topic) + struct.pack(">H", pid) + data))
-            ws.sock.settimeout(3)
-            deadline = time.time() + 3
-            buf = b""
-            acked = False
-            while time.time() < deadline and not acked:
-                buf += ws.recv()
-                while len(buf) >= 2:
-                    mult, rl, i = 1, 0, 1
-                    while i < len(buf):
-                        rl += (buf[i] & 0x7F) * mult; mult *= 128; i += 1
-                        if not buf[i-1] & 0x80: break
-                    if len(buf) < i + rl: break
-                    pkt, buf = buf[:i+rl], buf[i+rl:]
-                    if pkt[0] >> 4 == 4 and len(pkt) >= i + 2 and \
-                            struct.unpack(">H", pkt[i:i+2])[0] == pid:
-                        acked = True
+    with _PUB_LOCK:
+        for host, port, path in BROKERS[:2]:
+            for attempt in (1, 2):
+                try:
+                    if _PUB["ws"] is None or _PUB["host"] != host:
+                        _pub_drop()
+                        ws = WS(host, port, path); _connect(ws)
+                        _PUB.update(ws=ws, host=host,
+                                    last_ping=time.time(), buf=b"")
+                    if time.time() - _PUB["last_ping"] > 20:
+                        _PUB["ws"].send(_packet(0xC0, b""))  # PINGREQ
+                        _PUB["last_ping"] = time.time()
+                    _publish_json_once(_PUB["ws"], data, topic)
+                    _PUB["last_ping"] = time.time()
+                    return host
+                except Exception as e:
+                    last = e
+                    _pub_drop()
+                    if attempt == 2:
                         break
-            if not acked:
-                raise IOError("dashboard publish PUBACK timeout")
-            ws.send(_packet(0xE0, b""))
-            return host
-        except Exception as e:
-            last = e
     raise IOError(f"publish_json failed: {last}")
 
 def _read_one(broker, topic, wait):

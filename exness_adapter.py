@@ -643,29 +643,55 @@ def stale_status(prev, error, now_ms=None):
     return out
 
 
+# Async latest-only dashboard publish (22 Dec 2026, Junes: "pastikan
+# tidak ada delay"): the MQTT publish used to block the trading cycle
+# for 1-3.6s. A worker thread publishes immediately; if a newer
+# snapshot arrives mid-publish it replaces the queued one, so the web
+# never receives snapshots out of order or older than necessary.
+_DASH_Q = {"status": None, "thread": None}
+_DASH_LOCK = threading.Lock()
+_DASH_EVENT = threading.Event()
+
+def _dash_worker():
+    while True:
+        _DASH_EVENT.wait()
+        with _DASH_LOCK:
+            status, _DASH_Q["status"] = _DASH_Q["status"], None
+            if status is None:
+                _DASH_EVENT.clear()
+                continue
+        try:
+            def slim(state_file):
+                st = json.load(open(os.path.join(HERE, state_file)))
+                snap = dict(st.get("snapshot") or {})
+                snap.pop("candles", None)
+                out = {k: st.get(k) for k in
+                       ("equity", "position", "positions",
+                        "entries_today", "day")}
+                out["snapshot"] = snap
+                return out
+            import mqtt_control
+            mqtt_control.publish_json(
+                {"state": slim("state.json"),
+                 "state_btc": slim("state_btc.json"),
+                 "exness": status, "published_at": int(time.time())})
+        except Exception:
+            pass
+
 def publish_dashboard(status):
-    """Stream dashboard payload over MQTT retained.
+    """Stream dashboard payload over MQTT retained (async, latest-only).
 
     Called for stale snapshots too: silently keeping the previous
     retained payload made the web extrapolate floating/equity from an
     old position book with no sync-error warning.
     """
-    try:
-        def slim(state_file):
-            st = json.load(open(os.path.join(HERE, state_file)))
-            snap = dict(st.get("snapshot") or {})
-            snap.pop("candles", None)
-            out = {k: st.get(k) for k in
-                   ("equity", "position", "positions",
-                    "entries_today", "day")}
-            out["snapshot"] = snap
-            return out
-        import mqtt_control
-        mqtt_control.publish_json(
-            {"state": slim("state.json"), "state_btc": slim("state_btc.json"),
-             "exness": status, "published_at": int(time.time())})
-    except Exception:
-        pass
+    with _DASH_LOCK:
+        _DASH_Q["status"] = status
+        if _DASH_Q["thread"] is None or not _DASH_Q["thread"].is_alive():
+            _DASH_Q["thread"] = threading.Thread(
+                target=_dash_worker, daemon=True)
+            _DASH_Q["thread"].start()
+    _DASH_EVENT.set()
 
 
 def write_status(c, result):
@@ -890,19 +916,30 @@ def feed(c, symbol=None, market_file=None):
     if cache and time.time() - cache["ts"] < 180 and len(cache["m1"]) >= 900:
         m1 = merge_candles(cache["m1"], conv(c.get_candles(symbol, "M1", 4)))
         m5 = merge_candles(cache["m5"], conv(c.get_candles(symbol, "M5", 3)))
-        htf = {tf: merge_candles(cache.get(tf) or
-                                 conv(c.get_candles(symbol, tf.upper(), 300)),
-                                 conv(c.get_candles(symbol, tf.upper(), 2)),
-                                 cap=300)
-               for tf in ("m30", "h1", "h4")}
+        # HTF direction uses completed M30/H1/H4 bars only, so fetching
+        # them every ~4s cycle was pure delay (3 extra MT5 round trips
+        # per cycle, 22 Dec 2026). Refresh at most once a minute; a
+        # newly completed HTF bar is picked up within 60s.
+        if cache.get("htf_ts") and time.time() - cache["htf_ts"] < 60 \
+                and all(cache.get(tf) for tf in ("m30", "h1", "h4")):
+            htf = {tf: cache[tf] for tf in ("m30", "h1", "h4")}
+            htf_ts = cache["htf_ts"]
+        else:
+            htf = {tf: merge_candles(cache.get(tf) or
+                                     conv(c.get_candles(symbol, tf.upper(), 300)),
+                                     conv(c.get_candles(symbol, tf.upper(), 2)),
+                                     cap=300)
+                   for tf in ("m30", "h1", "h4")}
+            htf_ts = time.time()
     else:
         m1 = conv(c.get_candles(symbol, "M1", 1000))
         m5 = conv(c.get_candles(symbol, "M5", 1000))
         htf = {tf: conv(c.get_candles(symbol, tf.upper(), 300))
                for tf in ("m30", "h1", "h4")}
+        htf_ts = time.time()
     if DAEMON:
         _CANDLE_CACHE[symbol] = {"m1": m1, "m5": m5, **htf,
-                                 "ts": time.time()}
+                                 "ts": time.time(), "htf_ts": htf_ts}
     acc = account_summary(c)
     tick = capture_tick(c, wait=1.0, symbol=symbol)
     data = {"ts": int(time.time()), "source": f"Exness {symbol}", "symbol": symbol,
@@ -1544,9 +1581,38 @@ def daemon():
     deadline = time.time() + max_sec
     code_files = [os.path.join(HERE, f)
                   for f in ("exness_adapter.py", "bot.py", "ea_v2.py",
-                      "ea_v2_model.json")]
+                      "ea_v2_model.json", "mqtt_control.py")]
     mtimes = {f: os.path.getmtime(f) for f in code_files}
     failures = 0
+    # Cycle watchdog (22 Dec 2026, Junes: "pastikan tidak ada delay"):
+    # when the MT5 socket drops, mt5direct's auto-reconnect can block
+    # a cycle for 30s+ (worst observed gap 637s) while the web keeps
+    # showing the last snapshot as if live. Mark the snapshot stale
+    # after 10s so the web labels it basi, and exit after 25s --
+    # run_all relaunches in 2s and a fresh connect takes ~3.5s, far
+    # faster than waiting out the library reconnect. Opened-tag
+    # persistence + next-cycle reconciliation guard against duplicate
+    # opens if the exit lands mid-sync.
+    _cycle = {"start": time.time(), "stale_sent": False}
+    def _watchdog():
+        while True:
+            time.sleep(1)
+            age = time.time() - _cycle["start"]
+            if age > 10 and not _cycle["stale_sent"]:
+                _cycle["stale_sent"] = True
+                try:
+                    prev = json.load(open(EXNESS_STATUS))
+                    if prev.get("connected"):
+                        publish_dashboard(stale_status(
+                            prev, "MT5 reconnecting — snapshot basi"))
+                except Exception:
+                    pass
+            if age > float(os.environ.get("DAEMON_CYCLE_MAX_SEC", "25")):
+                print(json.dumps({"daemon": "cycle watchdog exit",
+                                  "cycle_age_s": round(age, 1)}),
+                      flush=True)
+                os._exit(75)
+    threading.Thread(target=_watchdog, daemon=True).start()
     while time.time() < deadline:
         c = None
         try:
@@ -1575,7 +1641,9 @@ def daemon():
                           flush=True)
                     return 0
                 ct0 = time.time()
+                _cycle.update(start=ct0, stale_sent=False)
                 run_cycle(c, ct0, {})
+                _cycle.update(start=time.time(), stale_sent=False)
                 # Back-to-back cycles: a TP/SL hit is seen within one
                 # short cycle and its replacement opens in that same
                 # cycle. Small pause avoids hammering the server.

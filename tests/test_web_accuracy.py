@@ -55,3 +55,13 @@ def test_write_status_derives_equity_from_published_snapshot():
     src = _read("exness_adapter.py")
     assert "equity = account_equity(acc.account.balance" in src
     assert "acc.equity + (floating - server_floating)" not in src
+
+def test_dashboard_publish_persistent_and_async():
+    # Junes 22 Dec 2026 "pastikan tidak ada delay": fresh MQTT
+    # connection per snapshot blocked each cycle 1-3.6s.
+    mq = _read("mqtt_control.py")
+    assert "_PUB_LOCK" in mq and "_publish_json_once" in mq
+    assert 'ws.send(_packet(0xE0' not in mq.split("def publish_json")[1].split("def _read_one")[0]
+    src = _read("exness_adapter.py")
+    assert "_dash_worker" in src and "_DASH_EVENT" in src
+    assert "htf_ts" in src  # HTF fetch throttled, not every cycle
