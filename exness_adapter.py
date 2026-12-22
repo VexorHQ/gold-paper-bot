@@ -1476,7 +1476,8 @@ def daemon():
     max_sec = float(os.environ.get("DAEMON_MAX_SEC", "1500"))
     deadline = time.time() + max_sec
     code_files = [os.path.join(HERE, f)
-                  for f in ("exness_adapter.py", "bot.py")]
+                  for f in ("exness_adapter.py", "bot.py", "ea_v2.py",
+                      "ea_v2_model.json")]
     mtimes = {f: os.path.getmtime(f) for f in code_files}
     failures = 0
     while time.time() < deadline:

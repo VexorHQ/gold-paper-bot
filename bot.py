@@ -7,8 +7,13 @@ posisi saat START, pakai semua teknik/indikator sebagai
 voting arah (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI,
 Williams %R, ROC, Ichimoku, Donchian, VWAP, Parabolic SAR, ATR, tren
 M5). WINRATE-75 DEMO (Junes 18 Dec 2026 "gimanapun caranya harus
-tercapai"): SL 2xATR5 (diperketat 22 Des 2026 atas pilihan Junes; entry baru saja), TP 1.5xATR5, kunci profit (SL digeser ke
-entry+0.1xATR5) begitu harga bergerak searah 0.2xATR5, time-exit 10 jam.
+tercapai"): SL 2xATR5, TP 1.5xATR5, kunci profit +0.1xATR5 setelah
+gerak 0.2xATR5, time-exit 10 jam. EA PINTAR V2 LIVE DEMO (Junes ACC
+22 Des 2026 17:30 WIB "Oke terapkan v2", lot 0.05): emas entry baru
+arah skor konsensus 7 expert + ridge (ea_v2.py, bar selesai saja),
+SL 3.5xATR5, TP 4.5xATR5 adaptif rezim, trig 0.15 -> lock +0.1125,
+trailing 0.55->0.25xATR5, invalidasi dini >=10m, time-exit 120m.
+Posisi lama terbuka tetap level lamanya sampai tutup. BTC tidak berubah.
 Backtest PAXG 5m Jun-Nov 2026 always-open: winrate 78.2%, PF 1.33.
 RISIKO EKOR: satu SL penuh ~15 poin lot 0.05 = ~Rp1.4jt, menghapus
 ~20 kemenangan kunci-profit kecil; winrate tinggi BUKAN profit aman.
@@ -127,6 +132,9 @@ LAYER_TP_REMAIN_ATR5 = 0.08
 LAYER_SL_MIN_DIST_ATR5 = 0.25  # stuck path distance from base SL
 LAYER_VOTE_MIN = 4
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
+# EA Pintar v2 live demo (Junes ACC 22 Dec 2026 17:30 WIB): gold new
+# entries only; open legacy position keeps its stored levels. BTC off.
+EA_V2 = SYMBOL == "XAUUSDm"
 
 def fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -480,6 +488,42 @@ def w75_levels(entry, d, atr5):
         "time_exit_sec": TIME_EXIT_SEC,
     }
 
+def v2_levels(entry, d, atr5, regime):
+    """EA Pintar v2 exit levels (shadow/backtest identical)."""
+    import ea_v2
+    tp_mult = ea_v2.TPM * (0.75 + 0.8 * regime)
+    return {
+        "sl": entry - d * ea_v2.SLM * atr5,
+        "tp": entry + d * tp_mult * atr5,
+        "risk_dist": ea_v2.SLM * atr5,
+        "atr5": round(atr5, 3),
+        "be_trig_px": entry + d * ea_v2.TRIG * atr5,
+        "lock_px": entry + d * ea_v2.LOCK * atr5,
+        "lock_trail": (ea_v2.TRIG - ea_v2.LOCK) * atr5,
+        "time_exit_sec": ea_v2.HOLD_MIN * 60,
+        "tp_mult": round(tp_mult, 3),
+        "trail_mult": round(0.55 - 0.3 * regime, 3),
+        "regime": round(regime, 3),
+    }
+
+def v2_signal(cs, m5, now_ts):
+    """EA v2 score on completed bars only (shadow/backtest basis).
+    Returns dict(side, score, detail, atr5) or None if data/model
+    insufficient — caller must NOT fall back to the old vote."""
+    if not EA_V2 or len(cs) < 300 or len(m5) < 30:
+        return None
+    try:
+        import ea_v2
+        brain = ea_v2.Brain([tuple(c) for c in cs],
+                            [tuple(c) for c in m5],
+                            ea_v2.load_model(), indicator_vote)
+        score, detail = brain.score(len(cs) - 1)
+        return {"side": "long" if score >= 0 else "short",
+                "score": round(score, 4), "detail": detail,
+                "atr5": brain.atr_at(now_ts)}
+    except Exception as e:
+        return {"error": str(e)[:200]}
+
 def arm_profit_lock(pos, hi, lo, armed_ts=None):
     """Once price moves W75_BE_TRIG_ATR5 in favour, move SL to lock a
     small profit. Checked AFTER SL/TP on the same bar (conservative,
@@ -493,10 +537,26 @@ def arm_profit_lock(pos, hi, lo, armed_ts=None):
     d = 1 if pos["side"] == "long" else -1
     trig = pos["be_trig_px"]
     extreme = hi if d > 0 else lo
-    if pos.get("be"):
+    # EA v2 trailing: track favourable extreme, ratchet SL behind it
+    # (floor = lock_px). Legacy positions have no trail_mult: fixed lock.
+    if pos.get("trail_mult"):
+        best = pos.get("best", pos["entry"])
+        pos["best"] = max(best, hi) if d > 0 else min(best, lo)
+    if pos.get("be") and not pos.get("trail_mult"):
         return False  # fixed lock (revert): no trailing ratchet
-    if (extreme - trig) * d < 0:
+    if (extreme - trig) * d < 0 and not pos.get("be"):
         return False
+    if pos.get("trail_mult"):
+        cand = pos["best"] - d * pos["trail_mult"] * float(pos.get("atr5") or 0)
+        cand = (max(cand, pos["lock_px"]) if d > 0
+                else min(cand, pos["lock_px"]))
+        new_sl = max(pos["sl"], cand) if d > 0 else min(pos["sl"], cand)
+        changed = new_sl != pos["sl"] or not pos.get("be")
+        pos["be"] = True
+        pos["sl"] = new_sl
+        if armed_ts is not None and pos.get("be_armed_ts") is None:
+            pos["be_armed_ts"] = armed_ts
+        return changed
     pos["be"] = True
     pos["sl"] = pos["lock_px"]
     if armed_ts is not None:
@@ -740,10 +800,13 @@ def consume_next_entry(st, now_ts=None):
     st["pending_next_entries"] = 0
     return "flat"
 
-def make_position(side, entry, atr5, vote_score, opened_ts):
-    return {"symbol": SYMBOL, "contract_size": CONTRACT,
+def make_position(side, entry, atr5, vote_score, opened_ts, v2=None):
+    d = 1 if side == "long" else -1
+    levels = (v2_levels(entry, d, atr5, v2["detail"]["regime"])
+              if v2 else w75_levels(entry, d, atr5))
+    pos = {"symbol": SYMBOL, "contract_size": CONTRACT,
             "side": side, "entry": entry,
-            **w75_levels(entry, 1 if side == "long" else -1, atr5),
+            **levels,
             "units": lot_setting() * CONTRACT, "be": False,
             "opened": int(opened_ts), "vote_score": vote_score,
             "fx_usdidr": FX, "layers": [], "layers_opened": 0,
@@ -751,6 +814,19 @@ def make_position(side, entry, atr5, vote_score, opened_ts):
             "opened_iso": datetime.fromtimestamp(
                 opened_ts, timezone.utc).isoformat(),
             "entry_id": f"{int(opened_ts)}-{side}"}
+    if v2:
+        det = v2["detail"]
+        pos.update({
+            "strategy": "ea-pintar-v2", "best": entry,
+            "v2_score": v2["score"], "v2_consensus": det["consensus"],
+            "v2_ridge": det["ridge"], "v2_pos60": det["pos60"],
+            "v2_experts": det["experts"],
+            "alasan": (f"skor {v2['score']:.2f} konsensus "
+                       f"{det['consensus']:.2f} ridge {det['ridge']:.3f} "
+                       f"rezim {det['regime']:.2f} pos60 {det['pos60']} "
+                       f"vote {det['vote_score']:+d}"),
+        })
+    return pos
 
 def entry_market(cs, price, atr_val, detail, trend, ts, path, side, dist, st):
     """Snapshot kondisi market saat entry (observasi Junes 18 Des 2026:
@@ -996,7 +1072,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         # or parallel-floor top-up opens ONLY in live block (live
         # bid/ask+vote), never backdated to a replayed bar close.
         # In-loop replay entry is the flat case only.
-        if (sig != "none" and next_entry_due(st, bar_end)
+        if (sig != "none" and not EA_V2 and next_entry_due(st, bar_end)
                 and not all_positions(st)
                 and pending_next_entries(st) == 0
                 and not bypass_due_positions(st, bar_end)
@@ -1049,6 +1125,14 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
             close_position(st, events, pos["tp"], "TP", now_ts, pos)
         elif now_ts - pos["opened"] >= pos.get("time_exit_sec", 60*60):
             close_position(st, events, px, "time", now_ts, pos)
+        elif (pos.get("strategy") == "ea-pintar-v2"
+              and now_ts - pos["opened"] >= 600
+              and d * (px - pos["entry"]) < 0):
+            # Early invalidation: score flipped hard against a losing
+            # position >=10m old -> exit now, not ride to full SL.
+            _v2 = v2_signal(cs, m5, now_ts)
+            if _v2 and "score" in _v2 and d * _v2["score"] < -0.75:
+                close_position(st, events, px, "invalidasi", now_ts, pos)
         if any(p is pos for p in all_positions(st)) and arm_profit_lock(pos, px, px,
                                               armed_ts=now_ts):
             events.append(f"profit lock armed, sl->{pos['sl']:.2f}")
@@ -1096,19 +1180,27 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                    if _m_ok and _m_need and _m_free is not None
                    else 999)
     _opened_now = 0
+    _v2 = v2_signal(cs, m5, now_ts) if EA_V2 else None
+    if EA_V2 and (not _v2 or "side" not in _v2):
+        events.append(f"EA v2 sinyal tidak tersedia: "
+                      f"{(_v2 or {}).get('error', 'data kurang')} — entry ditahan, tidak fallback voting lama")
+    entry_dir = (_v2["side"] if _v2 and "side" in _v2
+                 else None if EA_V2 else ind_dir)
     while (next_entry_due(st, now_ts) and _opened_now < _margin_cap
-           and ind_dir in ("long", "short") and bot_enabled()
+           and entry_dir in ("long", "short") and bot_enabled()
            and pair_enabled() and fresh and margin_ok(price)
            and a_live[-1] > 0 and SOURCE.startswith("Exness")
            and now_ts - MARKET_TS < 45):
         _opened_now += 1
-        d = 1 if ind_dir == "long" else -1
+        d = 1 if entry_dir == "long" else -1
         # Executable entry: long pays ask, short receives bid.
         entry = (ask if d > 0 else bid) or (price + d * SPREAD / 2)
-        a5 = atr5_of(live_m5, a_live[-1])
-        dist = W75_SL_ATR5 * a5
+        a5 = _v2["atr5"] if _v2 and "atr5" in _v2 else atr5_of(live_m5, a_live[-1])
+        dist = (3.5 if EA_V2 else W75_SL_ATR5) * a5
         _trigger = consume_next_entry(st, now_ts)
-        new_pos = make_position(ind_dir, entry, a5, ind_score, now_ts)
+        new_pos = make_position(entry_dir, entry, a5,
+                                _v2["detail"]["vote_score"] if _v2 and "detail" in _v2 else ind_score,
+                                now_ts, v2=_v2 if EA_V2 else None)
         # entry_id is the MT5 comment tag: two entries in the same
         # second/side collided and mirrored as one leg.
         _ids = {p.get("entry_id") for p in all_positions(st)}
@@ -1120,17 +1212,19 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
             live_cs, entry, a_live[-1], ind_detail,
             trend_at(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat",
             now_ts, _trigger if _trigger != "flat" else "open_on_start",
-            ind_dir, dist, st)
+            entry_dir, dist, st)
         all_positions(st).append(new_pos)
         st["position"] = all_positions(st)[0]
         record_entry(new_pos)
         st["entries_today"] += 1
-        signal = ind_dir
+        signal = entry_dir
         _label = {"tp_sl_hit": "next entry (hit TP/SL) ",
                   "parallel_topup": "entry paralel (target min %d) " % MIN_PARALLEL_POSITIONS,
                   "next_entry_10m":
                   "next entry (floating>=10m per posisi) "}.get(_trigger, "")
-        events.append(f"opened {_label}{ind_dir} @ {entry:.2f} sl {new_pos['sl']:.2f} tp {new_pos['tp']:.2f} w75 vote {ind_score:+d}")
+        events.append(f"opened {_label}{entry_dir} @ {entry:.2f} sl {new_pos['sl']:.2f} tp {new_pos['tp']:.2f} "
+                      + (f"EA-v2 skor {_v2['score']:.2f} lot {lot_setting():.2f}" if EA_V2
+                         else f"w75 vote {ind_score:+d}"))
     # Layering, SAME cycle: a profit lock armed in the live check
     # above (or a position reaching stuck>=10m, or a TP/SL hit that
     # just queued/opened its replacement) can layer in this very
@@ -1184,10 +1278,18 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         "halted": False,
         "spread": SPREAD if market_fresh else None,
         "atr_needed": 0, "mode": "aggressive-demo", "symbol": SYMBOL, "contract_size": CONTRACT, "pair_selection": pair_selection(),
-        "levels_atr5": {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5},
+        "levels_atr5": ({"sl": 3.5, "tp": 4.5, "be_trig": 0.15, "lock": 0.1125}
+                        if EA_V2 else
+                        {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5}),
+        "strategy": "ea-pintar-v2" if EA_V2 else "voting-winrate75",
+        "v2": ({"score": _v2["score"], "side": _v2["side"], **_v2["detail"]}
+               if EA_V2 and _v2 and "score" in _v2 else None),
         "profit_goal": PROFIT_GOAL, "profit_cap_pct": PROFIT_CAP_PCT, "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
-        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "min_parallel_positions": MIN_PARALLEL_POSITIONS, "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": "metode tadi malam: 1 posisi saja, selalu open saat flat; tanpa layer/paralel/bypass", "layer_rule": "layer dimatikan (metode tadi malam)",
+        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "min_parallel_positions": MIN_PARALLEL_POSITIONS, "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": ("EA Pintar v2: 1 posisi, selalu open saat flat, arah skor konsensus+ridge; tanpa layer/paralel/bypass"
+                            if EA_V2 else
+                            "metode tadi malam: 1 posisi saja, selalu open saat flat; tanpa layer/paralel/bypass"),
+        "layer_rule": "layer dimatikan",
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     _sel = pair_selection(); _pair_ok = pair_enabled()
@@ -1203,9 +1305,13 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
       ("data",(f"Data {SYMBOL} segar (candle terakhir {_age_txt} lalu)"
                if market_fresh else
                f"Data {SYMBOL} BASI — candle terakhir {_age_txt} lalu (pasar tutup/feed berhenti); harga & indikator bukan live, entry ditahan"),market_fresh),
-      ("arah",f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator",True),
+      ("arah",(f"Arah EA Pintar v2: {entry_dir.upper()} skor {_v2['score']:.2f} (konsensus {_v2['detail']['consensus']:.2f}, ridge {_v2['detail']['ridge']:.3f}, rezim {_v2['detail']['regime']:.2f})"
+               if EA_V2 and _v2 and "score" in _v2 else
+               f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator"),True),
       ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} — tanpa gate minimum",True),
-      ("sltp",f"Winrate-75 {SYMBOL}: SL {W75_SL_ATR5:g}×ATR5 + TP {W75_TP_ATR5:g}×ATR5 + kunci profit +{W75_LOCK_ATR5:g}×ATR5 setelah gerak {W75_BE_TRIG_ATR5:g}×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus banyak win kecil)",True),
+      ("sltp",(f"EA Pintar v2 {SYMBOL} lot {lot_setting():.2f}: SL 3,5×ATR5 + TP adaptif rezim + kunci +0,1125×ATR5 setelah gerak 0,15×ATR5 + trailing + invalidasi dini + time-exit 120 mnt (risiko ekor: 1 SL penuh menghapus banyak win kecil)"
+               if EA_V2 else
+               f"Winrate-75 {SYMBOL}: SL {W75_SL_ATR5:g}×ATR5 + TP {W75_TP_ATR5:g}×ATR5 + kunci profit +{W75_LOCK_ATR5:g}×ATR5 setelah gerak {W75_BE_TRIG_ATR5:g}×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus banyak win kecil)"),True),
       ("rsi",f"RSI {(r_live[-1] if r_live else 50):.1f} (candle berjalan MT5) ikut dianalisis — bukan penghalang entry",True),
       ("margin",(f"Margin cukup untuk lot {lot_setting():.2f}"
                   + (f" (butuh ±Rp{_m_need:,.0f}, free margin Rp{_m_free:,.0f})"
@@ -1215,14 +1321,14 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                   + (f" — butuh ±Rp{_m_need:,.0f} > free margin Rp{_m_free:,.0f}; entry ditahan sampai margin bebas"
                      if _m_need is not None and _m_free is not None
                      else " — data margin basi/tidak tersedia; entry ditahan")),_m_ok),
-      ("posisi",("%d posisi terbuka — metode tadi malam: tunggu tutup (SL/TP/lock/time-exit), lalu open 1 posisi baru"
+      ("posisi",("%d posisi terbuka — tunggu tutup (SL/TP/lock/time-exit), lalu open 1 posisi baru"
                  % len(all_positions(st))) if all_positions(st) else "Flat — langsung open posisi run ini",True),
       ("layer",f"Layer dimatikan — {sn['layers']} layer lama tersisa sampai tutup sendiri",True),
       ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
       ("tujuan","Tujuan: profit sebanyak-banyaknya — tanpa cap/halt 20–50%",True),
     ]
     sn["reasons"]=[{"k":k,"label":l,"ok":bool(o)} for k,l,o in reasons]
-    sn["main_reason"]=(f"{len(all_positions(st))} posisi terbuka — metode tadi malam, entry baru hanya saat flat" if all_positions(st)
+    sn["main_reason"]=(f"{len(all_positions(st))} posisi terbuka — entry baru hanya saat flat" if all_positions(st)
                        else next((l for k,l,o in reasons if not o),
                                  "Flat + START — arah dianalisis, posisi langsung dibuka"))
     st.pop("_indicators", None)

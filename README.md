@@ -1,12 +1,18 @@
 # Gold Scalper — bot XAUUSD + BTCUSD demo Exness MT5
 
 Bot scalping agresif demo: data candle/tick langsung dari Exness
-XAUUSDm via mt5direct, voting 16 indikator, selalu open posisi saat
-START (arah dianalisis dulu). Tujuan profit (Junes 18 Des 2026
+XAUUSDm via mt5direct, selalu open posisi saat START (arah dianalisis
+dulu). EA PINTAR V2 LIVE DEMO emas (ACC Junes 22 Des 2026 17:30 WIB,
+lot 0,05): arah skor konsensus 7 expert + ridge beku (ea_v2.py +
+ea_v2_model.json, bar selesai saja), SL 3,5xATR5, TP 4,5xATR5 adaptif
+rezim, kunci +0,1125xATR5 setelah gerak 0,15xATR5 + trailing
+0,55->0,25xATR5, invalidasi dini >=10m, time-exit 120m; posisi lama
+tetap level lamanya. Bukti: menang 17/17 kondisi rezim data asli vs EA
+lama, tapi edge absolut belum terbukti (PF realistis ~1,04). Tujuan profit (Junes 18 Des 2026
 23:35 WIB): profit sebanyak-banyaknya — tidak ada target/cap/halt
 20-50% dan tidak ada kode sengaja loss setelah profit menyentuh
 persentase modal tertentu. Mode WINRATE-75 (18 Des 2026, perintah
-Junes): emas SL 2xATR5 (diperketat 22 Des 2026 pilihan Junes, entry baru saja) + TP 1,5xATR5 + kunci profit +0,1xATR5 setelah gerak 0,2xATR5;
+Junes): emas lama SL 2xATR5 + TP 1,5xATR5 + kunci +0,1xATR5 setelah gerak 0,2xATR5 (diganti EA v2 di atas untuk entry baru);
 BTC kandidat (ACC Junes 19 Des 2026): SL 4xATR5 + TP 1,5xATR5 + kunci
 profit +0,25xATR5 setelah gerak 0,5xATR5 (entry BTC baru saja; posisi
 terbuka tidak diubah). Time-exit 10 jam. Revisi v2 emas (trigger 0,3/lock 0,2/SL cap 10 poin)
