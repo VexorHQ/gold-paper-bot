@@ -78,7 +78,7 @@ json.dump(d,open('dashboard.json.tmp','w'));os.replace('dashboard.json.tmp','das
 (
   exec 8>.publish.lock
   flock -n 8 || exit 0
-  while true; do publish_once; sleep 60; done
+  while true; do publish_once; sleep 20; done
 ) >> .publish.log 2>&1 9>&- &
 # Wait briefly for the control sync so a dashboard STOP lands before
 # the first cycle; do not let a hung MQTT read block trading.

@@ -561,6 +561,47 @@ def history_stats(all_rows):
     return stats
 
 
+def stale_status(prev, error, now_ms=None):
+    """Last good MT5 snapshot, explicitly marked stale.
+
+    last_sync/sync_seq deliberately stay at the last successful sync:
+    advancing them would make old balance/equity/positions look fresh
+    (22 Dec 2026 web-accuracy complaint). sync_error_at lets the web
+    accept this same-sync error update and stop tick extrapolation.
+    """
+    out = dict(prev or {})
+    now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
+    out["sync_error"] = str(error)[:200]
+    out["sync_error_at"] = now_ms
+    out["status_attempted_at"] = now_ms
+    return out
+
+
+def publish_dashboard(status):
+    """Stream dashboard payload over MQTT retained.
+
+    Called for stale snapshots too: silently keeping the previous
+    retained payload made the web extrapolate floating/equity from an
+    old position book with no sync-error warning.
+    """
+    try:
+        def slim(state_file):
+            st = json.load(open(os.path.join(HERE, state_file)))
+            snap = dict(st.get("snapshot") or {})
+            snap.pop("candles", None)
+            out = {k: st.get(k) for k in
+                   ("equity", "position", "positions",
+                    "entries_today", "day")}
+            out["snapshot"] = snap
+            return out
+        import mqtt_control
+        mqtt_control.publish_json(
+            {"state": slim("state.json"), "state_btc": slim("state_btc.json"),
+             "exness": status, "published_at": int(time.time())})
+    except Exception:
+        pass
+
+
 def write_status(c, result):
     """Publish-safe MT5 account truth for dashboard. Never credentials.
     Every number here is read from the Exness MT5 account itself —
@@ -720,6 +761,9 @@ def write_status(c, result):
             "tick": tick, "ticks": ticks,
             "last_sync": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "sync_seq": int(time.time() * 1000),
+            "status_attempted_at": int(time.time() * 1000),
+            "sync_error": None,
+            "sync_error_at": None,
             "mode": result.get("mode"),
             "events": result.get("events", []),
         }
@@ -728,12 +772,13 @@ def write_status(c, result):
         try:
             prev = json.load(open(EXNESS_STATUS))
             if prev.get("connected") and prev.get("balance") is not None:
+                prev = stale_status(prev, e)
                 prev["events"] = result.get("events", [])
-                prev["sync_error"] = str(e)[:200]
                 tmp = EXNESS_STATUS + ".tmp"
                 with open(tmp, "w") as f:
                     json.dump(prev, f)
                 os.replace(tmp, EXNESS_STATUS)
+                publish_dashboard(prev)
                 return prev
         except Exception:
             pass
@@ -754,22 +799,7 @@ def write_status(c, result):
     os.replace(tmp, EXNESS_STATUS)
     # Stream straight to the dashboard over MQTT retained: GitHub raw
     # CDN cache + Pages made the page lag ~1 minute behind MT5.
-    try:
-        def slim(state_file):
-            st = json.load(open(os.path.join(HERE, state_file)))
-            snap = dict(st.get("snapshot") or {})
-            snap.pop("candles", None)
-            out = {k: st.get(k) for k in
-                   ("equity", "position", "positions",
-                    "entries_today", "day")}
-            out["snapshot"] = snap
-            return out
-        import mqtt_control
-        mqtt_control.publish_json(
-            {"state": slim("state.json"), "state_btc": slim("state_btc.json"),
-             "exness": status, "published_at": int(time.time())})
-    except Exception:
-        pass
+    publish_dashboard(status)
     return status
 
 
@@ -1414,6 +1444,8 @@ def run_cycle(c, t0=None, timing=None):
                       "bot": result.get("bot"),
                       "balance": stt.get("balance"),
                       "equity": stt.get("equity"),
+                      "last_sync": stt.get("last_sync"),
+                      "sync_error": stt.get("sync_error"),
                       "positions": stt.get("positions"),
                       "timing_s": timing}, default=str), flush=True)
     return stt

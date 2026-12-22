@@ -152,8 +152,30 @@ def publish_json(payload, topic=DASH_TOPIC):
     for host, port, path in BROKERS[:2]:
         try:
             ws = WS(host, port, path); _connect(ws)
-            ws.send(_packet(0x31, _str(topic) + data))  # QoS0 retained
-            time.sleep(0.2)
+            # QoS1 retained + PUBACK: QoS0 + immediate disconnect could
+            # lose the retained dashboard payload, leaving a fresh page
+            # with minutes-old balance/equity (22 Dec 2026).
+            pid = 1 + int(time.time() * 1000) % 60000
+            ws.send(_packet(0x33, _str(topic) + struct.pack(">H", pid) + data))
+            ws.sock.settimeout(3)
+            deadline = time.time() + 3
+            buf = b""
+            acked = False
+            while time.time() < deadline and not acked:
+                buf += ws.recv()
+                while len(buf) >= 2:
+                    mult, rl, i = 1, 0, 1
+                    while i < len(buf):
+                        rl += (buf[i] & 0x7F) * mult; mult *= 128; i += 1
+                        if not buf[i-1] & 0x80: break
+                    if len(buf) < i + rl: break
+                    pkt, buf = buf[:i+rl], buf[i+rl:]
+                    if pkt[0] >> 4 == 4 and len(pkt) >= i + 2 and \
+                            struct.unpack(">H", pkt[i:i+2])[0] == pid:
+                        acked = True
+                        break
+            if not acked:
+                raise IOError("dashboard publish PUBACK timeout")
             ws.send(_packet(0xE0, b""))
             return host
         except Exception as e:
