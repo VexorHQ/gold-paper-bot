@@ -15,7 +15,7 @@ if ! (exec 3<>/dev/tcp/127.0.0.1/18080) 2>/dev/null; then
 fi
 if ! pgrep -f "[m]t5_stream.py" >/dev/null 2>&1; then
   nohup .venv/bin/python mt5_stream.py >> .stream.log 2>&1 &
-elif [ -f .stream-status.json ] && [ $(( $(date +%s) - $(stat -c %Y .stream-status.json) )) -gt 30 ]; then
+elif [ -f .stream-status.json ] && python3 -c "import json,sys,time; s=json.load(open('.stream-status.json')); sys.exit(0 if time.time()-s.get('last_tick_ms',0)/1000>30 else 1)"; then
   pkill -f "[m]t5_stream.py" || true
   sleep 1
   nohup .venv/bin/python mt5_stream.py >> .stream.log 2>&1 &
@@ -39,7 +39,7 @@ fi
 # True realtime tick daemon watchdog: persistent MT5 tick -> MQTT stream.
 if ! pgrep -f "[m]t5_stream.py" >/dev/null 2>&1; then
   nohup .venv/bin/python mt5_stream.py >> .stream.log 2>&1 9>&- &
-elif [ -f .stream-status.json ] && [ $(( $(date +%s) - $(stat -c %Y .stream-status.json) )) -gt 30 ]; then
+elif [ -f .stream-status.json ] && python3 -c "import json,sys,time; s=json.load(open('.stream-status.json')); sys.exit(0 if time.time()-s.get('last_tick_ms',0)/1000>30 else 1)"; then
   pkill -f "[m]t5_stream.py" || true
   sleep 1
   nohup .venv/bin/python mt5_stream.py >> .stream.log 2>&1 9>&- &

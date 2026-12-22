@@ -22,3 +22,4 @@ pair.json
 .publish.lock
 .publish.log
 .run_all.log
+.daemon.env
