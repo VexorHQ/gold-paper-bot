@@ -45,12 +45,11 @@ SYMBOL = os.environ.get("BOT_SYMBOL", "XAUUSDm")
 PAIR_CFG = {
     "XAUUSDm": {"contract": 100.0, "state": "state.json",
                 "market": "market.json", "spread": 0.30, "label": "EMAS",
-                # REVERT 22 Dec 2026 (Junes: "kembali ke metode
-                # tadi malam"), then SL tightened 5.0 -> 3.0 on
-                # 22 Dec 2026 13:44 WIB (SL 3xATR5), then 2.0 at 13:57 WIB.
-                # New entries only; open position keeps stored SL.
-                "sl_atr5": 2.0, "tp_atr5": 1.5,
-                "be_trig_atr5": 0.2, "lock_atr5": 0.1},
+                # Exact 21 Dec 2026 23:39 WIB method (commit
+                # b808d41f), restored 22 Dec 2026 on Junes order.
+                # New entries only; open position keeps stored levels.
+                "sl_atr5": 2.0, "tp_atr5": 0.75,
+                "be_trig_atr5": 0.15, "lock_atr5": 0.08},
     "BTCUSDm": {"contract": 1.0, "state": "state_btc.json",
                 "market": "market_btc.json", "spread": 6.4, "label": "BITCOIN",
                 # BTC candidate applied 19 Dec 2026 on Junes ACC
@@ -59,8 +58,8 @@ PAIR_CFG = {
                 # Applies to NEW BTC entries only; open position keeps
                 # its stored SL/TP/lock. Observe 100 opens / max 25
                 # losses on MT5 before calling it proven.
-                "sl_atr5": 4.0, "tp_atr5": 1.5,
-                "be_trig_atr5": 0.5, "lock_atr5": 0.25},
+                "sl_atr5": 1.75, "tp_atr5": 0.75,
+                "be_trig_atr5": 0.35, "lock_atr5": 0.15},
 }
 CFG = PAIR_CFG.get(SYMBOL, PAIR_CFG["XAUUSDm"])
 CONTRACT = CFG["contract"]
@@ -80,11 +79,9 @@ PROFIT_GOAL = "maximize"  # Junes 18 Dec 2026: profit sebanyak-banyaknya
 PROFIT_CAP_PCT = None     # no 20-50% (or any %) profit cap / profit halt
 SL_COOLDOWN_SEC = 0  # always-open: no waiting after SL
 TIME_EXIT_SEC = 10*60*60  # winrate-75 config: 10h time-exit (backtest TE600m)
-# Winrate-75 distances in ATR(5m) units, per pair (see PAIR_CFG):
-# gold SL1.0/TP0.35/trig0.18/lock0.10 trailing; BTC SL0.9/TP0.35/trig0.22/lock0.12 trailing
-# (22 Dec 2026 Junes: profit kecil di-close, profit gede dibiarkan — old trig0.07/lock0.03
-# exited at tiny lock; now lock arms later, larger, and TRAILS the favourable extreme
-# so a large profit is secured near its peak / closed at TP, not left to round-trip)
+# Exact 21 Dec 2026 23:39 WIB distances in ATR(5m) units:
+# gold SL2/TP0.75/trig0.15/lock0.08; BTC SL1.75/TP0.75/trig0.35/lock0.15.
+# Fixed profit lock (no trailing); new entries only.
 W75_SL_ATR5 = CFG["sl_atr5"]
 W75_TP_ATR5 = CFG["tp_atr5"]
 W75_BE_TRIG_ATR5 = CFG["be_trig_atr5"]  # favorable move arming profit lock
@@ -107,35 +104,25 @@ NEXT_ENTRY_MIN_AGE_SEC = 600
 # current vote direction, own SL/TP); the 10m bypass and TP/SL
 # replacements still add on top of the floor. Margin cap applies.
 MIN_PARALLEL_POSITIONS = 1  # revert: single position, no top-up
-# Layering (Junes 22 Dec 2026: max 5): max 5 layers per position
-# over its lifetime,
-# half the base lot each (rounded DOWN to the 0.01 lot step), at
-# most one new layer per cycle across all positions, >=10m between
-# layers of the same position. Two paths (as previously implemented,
-# thresholds rescaled to the current TP 0.35xATR5 — the old
-# move>=0.75/TP-remain>=0.5 ATR5 could never fire before TP):
-# (a) profit path — profit lock armed + favourable move
-#     >=0.12 ATR5 + TP remain >=0.08 ATR5 + vote >=4 same direction
-#     + M5 trend aligned; layer SL = base lock price, TP = base TP.
-# (b) stuck path — floating >=10m (lock or not, trend either way),
-#     not hugging base SL (>=0.25 ATR5 away) or TP; layer SL = base
-#     SL (the lock price once armed), TP = base TP.
-# Each layer leg carries its own SL/TP and can exit on them without
-# closing the base; a layer exit queues NO replacement entry and
-# does not refill the lifetime layer quota.
-LAYER_MAX = 0  # revert: no layering
-LAYER_LOT_FRAC = 0.5
-LAYER_MIN_AGE_SEC = 600        # stuck path only
-LAYER_MIN_GAP_SEC = 600        # between layers of one position
-LAYER_MOVE_ATR5 = 0.12         # profit path favourable move
-LAYER_TP_REMAIN_ATR5 = 0.08
-LAYER_SL_MIN_DIST_ATR5 = 0.25  # stuck path distance from base SL
+# Layering exact 21 Dec 2026 23:39 WIB: max ONE add-on leg, half
+# the base lot (0.10 -> 0.05), only after floating >=10 minutes.
+# (a) profit path — lock armed + favourable move >=0.4 ATR5 +
+# vote >=4 same direction + M5 trend aligned; layer SL = lock price.
+# (b) stuck path — age >=10m even if lock not armed / trend against;
+# layer SL = base SL. Both: margin ok + TP remain >=0.25 ATR5.
+LAYER_MAX = 1
+LAYER_MOVE_ATR5 = 0.4
 LAYER_VOTE_MIN = 4
+LAYER_LOT_FRAC = 0.5
+LAYER_MIN_AGE_SEC = 600
+LAYER_MIN_GAP_SEC = 600        # retained duplicate guard; max is 1
+LAYER_TP_REMAIN_ATR5 = 0.25
+LAYER_SL_MIN_DIST_ATR5 = 0.25
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 # EA Pintar v2 live demo (Junes ACC 22 Dec 2026 17:30 WIB): gold new
 # entries only; open legacy position keeps its stored levels. BTC off.
-EA_V2 = False  # replaced 22 Dec 22:08 WIB by exact 21 Dec payoff method
-PAYOFF21 = SYMBOL == "XAUUSDm"
+EA_V2 = False  # off: exact 21 Dec 23:39 voting method restored
+PAYOFF21 = False  # off: Junes chose the 23:39 voting method instead
 
 def fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -691,6 +678,10 @@ def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
         return False, "terlalu dekat TP"
     if not margin_free_ok:
         return False, "margin layer tidak cukup"
+    _opened = pos.get("opened")
+    age = now_ts - float(_opened if _opened is not None else now_ts)
+    if age < LAYER_MIN_AGE_SEC:
+        return False, "floating belum 10 menit"
     move = (price - pos["entry"]) * d
     if pos.get("be") and move >= LAYER_MOVE_ATR5 * atr5:
         # Profit path: lock armed and price well in favour. Vote and
@@ -711,10 +702,6 @@ def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
     # Stuck path: floating >=10m without (enough) favourable move —
     # layer at the base SL level so risk stays bounded; skip if
     # price is already hugging that SL (instant stop-out).
-    _opened = pos.get("opened")
-    age = now_ts - float(_opened if _opened is not None else now_ts)
-    if age < LAYER_MIN_AGE_SEC:
-        return False, "floating belum 10 menit"
     if (price - pos["sl"]) * d < LAYER_SL_MIN_DIST_ATR5 * atr5:
         return False, "terlalu dekat SL dasar"
     return True, "stuck10m"
@@ -727,6 +714,8 @@ def maybe_add_layer(st, price, ind_dir, ind_score, trend, now_ts,
     Returns an event string or None."""
     for pos in sorted(all_positions(st),
                       key=lambda p: float(p.get("opened") or 0)):
+        if pos.get("strategy") not in (None, "voting-21des-2339"):
+            continue  # legacy position keeps its own method/levels
         lot = layer_lot(pos)
         margin_ok = (margin_ok_for_lot(lot)
                      if callable(margin_ok_for_lot)
@@ -868,6 +857,9 @@ def make_position(side, entry, atr5, vote_score, opened_ts, v2=None, payoff=None
             "opened_iso": datetime.fromtimestamp(
                 opened_ts, timezone.utc).isoformat(),
             "entry_id": f"{int(opened_ts)}-{side}"}
+    if not payoff and not v2:
+        pos.update({"strategy": "voting-21des-2339",
+                    "alasan": "metode 21 Des 23:39 voting16 SL2xATR5 TP0,75xATR5 lock+0,08 setelah 0,15 layer maks1/10mnt"})
     if payoff:
         pos.update({"strategy": "payoff-21des",
                     "alasan": f"metode 21 Des M15 {payoff['regime']} SL2xATR5 TP2R BE+1R"})
@@ -1351,7 +1343,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                         {"sl": 3.5, "tp": 4.5, "be_trig": 0.15, "lock": 0.1125}
                         if EA_V2 else
                         {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5}),
-        "strategy": "payoff-21des" if PAYOFF21 else "ea-pintar-v3" if EA_V2 else "voting-winrate75",
+        "strategy": "payoff-21des" if PAYOFF21 else "ea-pintar-v3" if EA_V2 else "voting-21des-2339",
         "v2": ({"score": _pay["score"], "side": _pay["side"], "regime": _pay["regime"]}
                if PAYOFF21 and _pay else
                {"score": _v2["score"], "side": _v2["side"], **_v2["detail"]}
@@ -1362,8 +1354,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                             if PAYOFF21 else
                             "EA Pintar v3 HTF: 1 posisi, selalu open saat flat, arah 60% M30/H1/H4 + 40% timing M5; tanpa layer/paralel/bypass"
                             if EA_V2 else
-                            "metode tadi malam: 1 posisi saja, selalu open saat flat; tanpa layer/paralel/bypass"),
-        "layer_rule": "layer dimatikan",
+                            "metode 21 Des 23:39: emas lot dasar 0,10, voting16, selalu open saat flat, SL2/TP0,75 ATR5, lock+0,08 setelah gerak 0,15, time-exit 10 jam"),
+        "layer_rule": "layer maks 1 leg lot 0,05 sesudah floating >=10 menit (profit: lock+gerak>=0,4ATR5+vote>=4+tren M5; stuck: SL dasar)",
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     _sel = pair_selection(); _pair_ok = pair_enabled()
@@ -1397,7 +1389,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                      else " — data margin basi/tidak tersedia; entry ditahan")),_m_ok),
       ("posisi",("%d posisi terbuka — tunggu tutup (SL/TP/lock/time-exit), lalu open 1 posisi baru"
                  % len(all_positions(st))) if all_positions(st) else "Flat — langsung open posisi run ini",True),
-      ("layer",f"Layer dimatikan — {sn['layers']} layer lama tersisa sampai tutup sendiri",True),
+      ("layer",f"Layer maks {LAYER_MAX} leg setengah lot sesudah floating >=10 menit — sekarang {sn['layers']} layer terbuka",True),
       ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
       ("tujuan","Tujuan: profit sebanyak-banyaknya — tanpa cap/halt 20–50%",True),
     ]

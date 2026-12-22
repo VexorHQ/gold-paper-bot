@@ -19,9 +19,9 @@ class RevertSinglePosition(unittest.TestCase):
         # floating hours + queued hits: still no second entry
         self.assertFalse(bot.next_entry_due(st, 99999))
         self.assertEqual(bot.bypass_due_positions(st, 99999), [])
-    def test_no_parallel_no_layer(self):
+    def test_no_parallel_layer_max_one(self):
         self.assertEqual(bot.MIN_PARALLEL_POSITIONS, 1)
-        self.assertEqual(bot.LAYER_MAX, 0)
+        self.assertEqual(bot.LAYER_MAX, 1)  # exact 21 Dec 23:39
     def test_close_queues_no_replacement(self):
         a = pos(opened=0)
         st = {"positions": [a], "position": a, "equity": 0.0,
@@ -80,12 +80,24 @@ class AdapterLegs(unittest.TestCase):
         self.assertEqual([base for _, _, _, base in rows],
                          [True, False, True])
 
-class RevertedSLTP(unittest.TestCase):
+class Method2339SLTP(unittest.TestCase):
     def test_config(self):
+        # Exact 21 Dec 2026 23:39 WIB (commit b808d41f)
         assert bot.PAIR_CFG["XAUUSDm"]["sl_atr5"] == 2.0
-        assert bot.PAIR_CFG["XAUUSDm"]["tp_atr5"] == 1.5
-        assert bot.PAIR_CFG["BTCUSDm"]["sl_atr5"] == 4.0
-        assert bot.PAIR_CFG["BTCUSDm"]["tp_atr5"] == 1.5
+        assert bot.PAIR_CFG["XAUUSDm"]["tp_atr5"] == 0.75
+        assert bot.PAIR_CFG["XAUUSDm"]["be_trig_atr5"] == 0.15
+        assert bot.PAIR_CFG["XAUUSDm"]["lock_atr5"] == 0.08
+        assert bot.PAIR_CFG["BTCUSDm"]["sl_atr5"] == 1.75
+        assert bot.PAIR_CFG["BTCUSDm"]["tp_atr5"] == 0.75
+        assert bot.PAIR_CFG["BTCUSDm"]["be_trig_atr5"] == 0.35
+        assert bot.PAIR_CFG["BTCUSDm"]["lock_atr5"] == 0.15
+        assert bot.PAYOFF21 is False and bot.EA_V2 is False
+        assert bot.TIME_EXIT_SEC == 10 * 60 * 60
+        pos = bot.make_position("long", 3600.0, 4.0, 8, 1700000000)
+        assert pos["strategy"] == "voting-21des-2339"
+        assert pos["sl"] == 3592.0 and pos["tp"] == 3603.0
+        assert abs(pos["be_trig_px"] - 3600.6) < 1e-9
+        assert abs(pos["lock_px"] - 3600.32) < 1e-9
 
 if __name__ == "__main__":
     unittest.main()

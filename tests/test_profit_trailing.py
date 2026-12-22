@@ -5,28 +5,28 @@ import bot, exness_adapter as ea
 
 def test_reverted_levels():
     lv = bot.w75_levels(3620.0, 1, 2.8)
-    # SL 2x (22 Des 2026), TP 1.5x, trig 0.2x, lock 0.1x ATR5
+    # Exact 21 Dec 23:39: SL 2x, TP 0.75x, trig 0.15x, lock 0.08x
     assert abs((3620.0 - lv["sl"]) - 5.6) < 1e-6
-    assert abs((lv["tp"] - 3620.0) - 4.2) < 1e-6
-    assert abs((lv["be_trig_px"] - 3620.0) - 0.56) < 1e-6
-    assert abs((lv["lock_px"] - 3620.0) - 0.28) < 1e-6
+    assert abs((lv["tp"] - 3620.0) - 2.1) < 1e-6
+    assert abs((lv["be_trig_px"] - 3620.0) - 0.42) < 1e-6
+    assert abs((lv["lock_px"] - 3620.0) - 0.225) < 1e-6  # spread floor
 
 def test_fixed_lock_no_trailing_long():
     lv = bot.w75_levels(100.0, 1, 10.0)
     pos = {"side": "long", "entry": 100.0, "be": False, **lv}
-    assert not bot.arm_profit_lock(pos, 101.0, 100.0)  # below trig 102
-    assert bot.arm_profit_lock(pos, 102.0, 100.0, armed_ts=1)
-    assert pos["sl"] == 101.0  # fixed lock +0.1xATR5
+    assert not bot.arm_profit_lock(pos, 101.4, 100.0)  # below trig 101.5
+    assert bot.arm_profit_lock(pos, 101.5, 100.0, armed_ts=1)
+    assert pos["sl"] == 100.8  # fixed lock +0.08xATR5
     assert not bot.arm_profit_lock(pos, 114.0, 110.0, armed_ts=2)
-    assert pos["sl"] == 101.0  # no trailing ratchet
+    assert pos["sl"] == 100.8  # no trailing ratchet
 
 def test_fixed_lock_short_mirror():
     lv = bot.w75_levels(100.0, -1, 10.0)
     pos = {"side": "short", "entry": 100.0, "be": False, **lv}
-    assert bot.arm_profit_lock(pos, 100.0, 98.0, armed_ts=1)
-    assert pos["sl"] == 99.0
+    assert bot.arm_profit_lock(pos, 100.0, 98.5, armed_ts=1)
+    assert pos["sl"] == 99.2
     assert not bot.arm_profit_lock(pos, 90.0, 86.0, armed_ts=2)
-    assert pos["sl"] == 99.0
+    assert pos["sl"] == 99.2
 
 def test_crossed_tp_every_cycle():
     leg = {"side": "long", "tp": 3621.0}

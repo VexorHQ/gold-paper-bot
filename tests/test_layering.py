@@ -3,11 +3,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bot
 import exness_adapter as adapter
 
-# Gold-like levels: entry 100, atr5 10 -> SL 90 (1.0x), TP 103.5
-# (0.35x), lock 100.3, trigger 100.7. Base lot 0.10 (units 10).
+# Exact 23:39 levels: entry 100, atr5 10 -> SL 80 (2x), TP 107.5
+# (0.75x), lock 100.8 (+0.08x), trigger 101.5 (+0.15x). Lot 0.10.
 def pos(**kw):
-    p = {"side": "long", "entry": 100.0, "sl": 90.0, "tp": 103.5,
-         "lock_px": 100.3, "be_trig_px": 100.7, "atr5": 10.0,
+    p = {"side": "long", "entry": 100.0, "sl": 80.0, "tp": 107.5,
+         "lock_px": 100.8, "be_trig_px": 101.5, "atr5": 10.0,
+         "strategy": "voting-21des-2339",
          "be": False, "units": 10.0, "contract_size": 100.0,
          "opened": 0, "layers": [], "layers_opened": 0,
          "bypass_10m_done": True, "time_exit_sec": 10**9,
@@ -24,27 +25,30 @@ class LayerGate(unittest.TestCase):
         self._lm = bot.LAYER_MAX; bot.LAYER_MAX = 5  # gate logic unit
     def tearDown(self):
         bot.LAYER_MAX = self._lm
-    def test_max_is_zero_after_revert_half_lot(self):
-        self.assertEqual(self._lm, 0)  # revert: layering off
+    def test_max_is_one_half_lot(self):
+        self.assertEqual(self._lm, 1)  # exact 21 Dec 23:39
         self.assertEqual(bot.layer_lot(pos()), 0.05)          # 0.10/2
         self.assertEqual(bot.layer_lot(pos(units=5.0)), 0.02)  # 0.05/2 floor
         self.assertEqual(bot.layer_lot(pos(units=1.0)), 0.01)  # demo min
 
     def test_profit_path_needs_lock_vote_trend(self):
-        p = pos(be=True, sl=100.3, opened=1000)
-        # move 1.5 = 0.15 ATR5, TP remain 2.0 = 0.20 ATR5, age <10m ok
-        ok, why = bot.layer_allowed(p, 101.5, "long", 6, "up", 1100, True)
+        p = pos(be=True, sl=100.8, opened=0)
+        # age 600, move 4.0 = 0.4 ATR5, TP remain 3.5 = 0.35 ATR5
+        ok, why = bot.layer_allowed(p, 104.0, "long", 6, "up", 600, True)
         self.assertEqual((ok, why), (True, "profit"))
-        self.assertFalse(bot.layer_allowed(p, 101.5, "long", 6, "down", 1100, True)[0])
-        self.assertFalse(bot.layer_allowed(p, 101.5, "long", 3, "up", 1100, True)[0])
-        self.assertFalse(bot.layer_allowed(p, 101.5, "short", -6, "up", 1100, True)[0])
-        # lock not armed + young: no layer
-        q = pos(opened=1000)
-        self.assertFalse(bot.layer_allowed(q, 101.5, "long", 6, "up", 1100, True)[0])
+        self.assertFalse(bot.layer_allowed(p, 104.0, "long", 6, "down", 600, True)[0])
+        self.assertFalse(bot.layer_allowed(p, 104.0, "long", 3, "up", 600, True)[0])
+        self.assertFalse(bot.layer_allowed(p, 104.0, "short", -6, "up", 600, True)[0])
+        # profit path also needs floating >=10m (exact 23:39)
+        self.assertFalse(bot.layer_allowed(p, 104.0, "long", 6, "up", 599, True)[0])
+        # lock not armed: stuck path only, not profit
+        q = pos(opened=0)
+        self.assertEqual(bot.layer_allowed(q, 104.0, "long", 6, "up", 600, True),
+                         (True, "stuck10m"))
         # too close to TP: no layer even locked/aligned
-        self.assertFalse(bot.layer_allowed(p, 103.2, "long", 6, "up", 1100, True)[0])
+        self.assertFalse(bot.layer_allowed(p, 105.5, "long", 6, "up", 600, True)[0])
         # margin gate
-        self.assertFalse(bot.layer_allowed(p, 101.5, "long", 6, "up", 1100, False)[0])
+        self.assertFalse(bot.layer_allowed(p, 104.0, "long", 6, "up", 600, False)[0])
 
     def test_stuck_path_10m_any_trend(self):
         p = pos(opened=0)  # adverse, lock not armed
@@ -52,7 +56,7 @@ class LayerGate(unittest.TestCase):
         ok, why = bot.layer_allowed(p, 97.0, "short", -8, "down", 600, True)
         self.assertEqual((ok, why), (True, "stuck10m"))
         # hugging base SL (<0.25 ATR5 away): skip
-        self.assertFalse(bot.layer_allowed(p, 92.0, "short", -8, "down", 600, True)[0])
+        self.assertFalse(bot.layer_allowed(p, 82.0, "short", -8, "down", 600, True)[0])
 
     def test_gap_and_lifetime_max_five(self):
         p = pos(opened=0)
@@ -72,17 +76,17 @@ class LayerGate(unittest.TestCase):
         self.assertIsNone(bot.maybe_add_layer(st, 97.0, "short", -8, "down", 99999, True))
         # layer SL/TP: stuck -> base SL / base TP, own fields present
         for l in p["layers"]:
-            self.assertEqual((l["sl"], l["tp"]), (90.0, 103.5))
+            self.assertEqual((l["sl"], l["tp"]), (80.0, 107.5))
 
     def test_profit_layer_sl_is_lock_price(self):
-        p = pos(be=True, sl=100.3, opened=1000)
+        p = pos(be=True, sl=100.8, opened=0)
         st = st_of(p)
-        ev = bot.maybe_add_layer(st, 101.5, "long", 6, "up", 1100, True,
-                                 entry_px=lambda side: 101.6)
+        ev = bot.maybe_add_layer(st, 104.0, "long", 6, "up", 600, True,
+                                 entry_px=lambda side: 104.1)
         self.assertIn("(profit)", ev)
         leg = p["layers"][0]
-        self.assertEqual(leg["entry"], 101.6)
-        self.assertEqual((leg["sl"], leg["tp"]), (100.3, 103.5))
+        self.assertEqual(leg["entry"], 104.1)
+        self.assertEqual((leg["sl"], leg["tp"]), (100.8, 107.5))
 
     def test_one_layer_per_cycle_oldest_first(self):
         a, b = pos(opened=0), pos(opened=60, entry_id="60-long",
@@ -161,22 +165,23 @@ class LayerProcessSameCycle(unittest.TestCase):
              bot.record_entry, bot.MIN_PARALLEL_POSITIONS) = saved
         return st, events
 
-    def test_stuck_no_layer_no_bypass_after_revert(self):
+    def test_stuck_layer_after_10m_no_bypass(self):
         old = pos(age=601, bypass_10m_done=False)
         st, events = self._run([old], price=97.0)
-        self.assertEqual(len(st["positions"]), 1)
-        self.assertEqual(len(old["layers"]), 0)
-        self.assertEqual(st["snapshot"]["layer_max"], 0)
-        self.assertEqual(st["snapshot"]["layers"], 0)
+        self.assertEqual(len(st["positions"]), 1)  # no bypass entry
+        self.assertEqual(len(old["layers"]), 1)    # stuck layer opens
+        self.assertEqual(old["layers"][0]["lot"], 0.05)
+        self.assertEqual(st["snapshot"]["layer_max"], 1)
+        self.assertEqual(st["snapshot"]["layers"], 1)
+        self.assertEqual(st["snapshot"]["strategy"], "voting-21des-2339")
 
     def test_layer_sl_exit_live_base_stays_no_replacement(self):
         leg = {"side": "long", "layer": 1, "age": 3600, "entry": 98.0,
-               "sl": 96.0, "tp": 103.5, "units": 5.0,
+               "sl": 96.0, "tp": 107.5, "units": 5.0,
                "contract_size": 100.0}
         old = pos(age=7200, layers=[leg], layers_opened=1)
-        # bid 95.9 hits layer SL 96, base SL 90 untouched; age>10m
-        # but gap/quota: layers_opened=1, last layer 3600s ago, so a
-        # fresh layer 2 may open same cycle via stuck path.
+        # bid 95.9 hits layer SL 96, base SL 80 untouched; quota
+        # max 1 already spent, so no replacement layer.
         st, events = self._run([old], price=96.0)
         self.assertIn(old, st["positions"])
         self.assertTrue(any("closed layer 1" in e for e in events))
