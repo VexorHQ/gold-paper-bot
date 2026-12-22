@@ -8,7 +8,7 @@ trained on 100k M1 bars through 18 Dec 2026). Applied live demo lot 0.05
 on Junes ACC 22 Dec 2026 17:30 WIB ("Oke terapkan v2"), after regime +
 synthetic stress tests: v2 beat old EA in 17/17 real-data conditions but
 absolute edge unproven (realistic intrabar PF ~1.04, optimistic 1.42).
-Exit levels live in bot.py v2_levels(): SL 3.5xATR5, TP 4.5xATR5 scaled
+Exit levels live in bot.py v2_levels(): SL 3.5xATR5, TP 3.5xATR5 scaled
 by regime, trig 0.15 -> lock +0.1125xATR5, trailing 0.55->0.25xATR5,
 time-exit 120m. Score uses completed bars only. vote_fn injected to
 avoid circular import.
@@ -24,12 +24,23 @@ to -0.561 while invalidation threshold -0.75 never fired):
 - Early invalidation threshold 0.75 -> 0.50 and age 10m -> 5m: 0.75
   was practically unreachable (|score| p99 = 0.73 in backtest), so a
   flipped losing position rode to full SL. Lot/SL/TP/lock unchanged.
+
+v2.2 (Junes 22 Dec 2026 19:59 WIB "Coba perketat lagi tp nya"):
+TP base 4.5 -> 3.5xATR5 (effective 2.625-5.425xATR5 by regime, was
+3.375-6.975). Sweep on 100k M1 bars, v2.1 score, 5 folds, cost
+0.3pt: TPM 4.5 exp +0.208pt PF1.320 TP-hit 8/8,520; TPM 3.5 exp
++0.210pt PF1.324 TP-hit 28/8,531; TPM <=3.0 expectancy falls
+(3.0: +0.199, 2.5: +0.184, 2.0: +0.174, 1.5: +0.172) because the
+trailing lock, not TP, is the real exit and a nearer TP only caps
+the rare runner. Cost 0.5pt also favours 3.5 (exp +0.010 vs +0.008).
+Lot/SL/lock/trailing/invalidation unchanged; open position keeps
+its entry levels, new entries use the tighter TP.
 """
 import bisect, json, math, os
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 MODEL = os.path.join(BASE, 'ea_v2_model.json')
-SLM, TPM, TRIG, LOCK, HOLD_MIN, INV_BARS, INV_THR = 3.5, 4.5, 0.15, 0.1125, 120, 5, 0.50
+SLM, TPM, TRIG, LOCK, HOLD_MIN, INV_BARS, INV_THR = 3.5, 3.5, 0.15, 0.1125, 120, 5, 0.50
 SMOOTH_LAGS = (0, 5, 10, 20)
 SMOOTH_WEIGHTS = (0.4, 0.3, 0.2, 0.1)
 PERSIST_BARS = 3
@@ -245,5 +256,5 @@ class Brain:
         detail['raw_score'] = round(raw, 4)
         detail['lag_scores'] = lags
         detail['stable'] = bool(signs) and len(set(signs)) == 1 and signs[0] != 0
-        detail['version'] = 'v2.1'
+        detail['version'] = 'v2.2'
         return smoothed, detail

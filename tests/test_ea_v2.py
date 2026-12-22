@@ -6,10 +6,10 @@ import bot, ea_v2
 def test_v2_levels():
     lv = bot.v2_levels(3600.0, 1, 4.0, 1.0)
     assert abs(lv['sl'] - (3600 - 14)) < 1e-9
-    assert abs(lv['tp'] - (3600 + 4.5 * 1.55 * 4)) < 1e-9
+    assert abs(lv['tp'] - (3600 + 3.5 * 1.55 * 4)) < 1e-9
     assert lv['time_exit_sec'] == 7200 and lv['trail_mult'] == 0.25
     lv0 = bot.v2_levels(3600.0, -1, 4.0, 0.0)
-    assert abs(lv0['tp'] - (3600 - 4.5 * 0.75 * 4)) < 1e-9
+    assert abs(lv0['tp'] - (3600 - 3.5 * 0.75 * 4)) < 1e-9
     assert lv0['trail_mult'] == 0.55
 
 def test_make_position_v2_lot():
@@ -64,7 +64,7 @@ def test_v21_score_smooth_real_market():
         return
     sig = bot.v2_signal(cs, m5, now)
     det = sig['detail']
-    assert det['version'] == 'v2.1' and 'raw_score' in det
+    assert det['version'] == 'v2.2' and 'raw_score' in det
     assert set(det['lag_scores']) == {'0', '5', '10', '20'}
     expect = sum(w * det['lag_scores'][str(l)] for l, w in
                  zip(ea_v2.SMOOTH_LAGS, ea_v2.SMOOTH_WEIGHTS))
