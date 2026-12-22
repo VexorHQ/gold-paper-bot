@@ -35,12 +35,26 @@ trailing lock, not TP, is the real exit and a nearer TP only caps
 the rare runner. Cost 0.5pt also favours 3.5 (exp +0.010 vs +0.008).
 Lot/SL/lock/trailing/invalidation unchanged; open position keeps
 its entry levels, new entries use the tighter TP.
+v3 HTF (Junes 22 Dec 2026 20:34 WIB "Perbaiki" — v2.2 was still
+M1-M20: 70% of smoothing weight from last 5m, sign flips 3.34%/bar,
+live SELL score flipped +0.064 raw while smoothing lagged -0.065):
+direction now 60% higher-timeframe structure (completed M30/H1/H4
+bars from MT5: EMA9/21 + EMA21/50 + EMA21 slope + 6-bar momentum,
+ATR-normalised; weights 25/30/45) + 40% M5 EMA9/21 timing only.
+Backtest 100k M1 bars, same exits, cost 0.3pt: sign flips
+3.34% -> 0.75%/bar (HTF alone 0.12%), exp +0.144pt PF1.209
+wr92.7% avgW+0.90 avgL-9.48 n10,088 — expectancy below v2.2
+(+0.210) is the price of stability; edge still unproven live.
+Invalidation now HTF-blend against position beyond -0.35 after
+30m (was -0.50/5m on the short score). Lot/SL/TP/lock unchanged.
 """
 import bisect, json, math, os
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 MODEL = os.path.join(BASE, 'ea_v2_model.json')
-SLM, TPM, TRIG, LOCK, HOLD_MIN, INV_BARS, INV_THR = 3.5, 3.5, 0.15, 0.1125, 120, 5, 0.50
+SLM, TPM, TRIG, LOCK, HOLD_MIN, INV_BARS, INV_THR = 3.5, 3.5, 0.15, 0.1125, 120, 30, 0.35
+HTF_WEIGHTS = {'m30': 0.25, 'h1': 0.30, 'h4': 0.45}  # within HTF block
+HTF_BLEND, TIMING_BLEND = 0.60, 0.40  # direction: HTF dominant
 SMOOTH_LAGS = (0, 5, 10, 20)
 SMOOTH_WEIGHTS = (0.4, 0.3, 0.2, 0.1)
 PERSIST_BARS = 3
@@ -124,8 +138,54 @@ def adx_series(candles, p=14):
     return wilder(dx)
 
 
+def tf_score(candles, period_sec, now_ts):
+    """Score of last COMPLETED TF bar. Needs >=60 completed bars so
+    EMA50 is real; returns None otherwise (never fake HTF)."""
+    bars = [c for c in candles if c[0] + period_sec <= now_ts]
+    if len(bars) < 60:
+        return None
+    closes = [c[4] for c in bars]
+    e9, e21, e50 = ema(closes, 9), ema(closes, 21), ema(closes, 50)
+    atr_tf = None; pc = None
+    for c in bars:
+        tr = c[2] - c[3] if pc is None else max(c[2] - c[3], abs(c[2] - pc), abs(c[3] - pc))
+        atr_tf = tr if atr_tf is None else (atr_tf * 13 + tr) / 14
+        pc = c[4]
+    A = max(atr_tf, 0.1)
+    slope = (e21[-1] - e21[-4]) / A
+    mom = (closes[-1] - closes[-7]) / A
+    return (0.45 * math.tanh((e9[-1] - e21[-1]) / A)
+            + 0.35 * math.tanh((e21[-1] - e50[-1]) / A)
+            + 0.35 * math.tanh(slope)
+            + 0.25 * math.tanh(mom / 2)) / 1.4
+
+
+def htf_score(htf, now_ts):
+    """htf: {'m30': candles, 'h1': candles, 'h4': candles}."""
+    parts = {}
+    for name, period in (('m30', 1800), ('h1', 3600), ('h4', 14400)):
+        v = tf_score(htf.get(name) or [], period, now_ts)
+        if v is None:
+            return None, {}
+        parts[name] = round(v, 4)
+    return sum(HTF_WEIGHTS[k] * parts[k] for k in parts), parts
+
+
+def timing_score(m5, now_ts):
+    """M5 EMA9/21 timing only (completed bars), ATR-ish normalised."""
+    bars = [c for c in m5 if c[0] + 300 <= now_ts]
+    if len(bars) < 30:
+        return None
+    closes = [c[4] for c in bars]
+    e9, e21 = ema(closes, 9), ema(closes, 21)
+    diffs = [abs(closes[i] - closes[i - 1]) for i in range(max(1, len(closes) - 14), len(closes))]
+    scale = max(sum(diffs) / max(len(diffs), 1), 0.1)
+    return math.tanh((e9[-1] - e21[-1]) / scale)
+
+
 class Brain:
-    def __init__(self, candles, m5, model, vote_fn):
+    def __init__(self, candles, m5, model, vote_fn, htf=None, now_ts=None):
+        self.htf = htf or {}; self.now_ts = now_ts or (candles[-1][0] + 60)
         self.cs = candles; self.m5 = m5; self.model = model
         self.vote_fn = vote_fn
         self.o = [c[1] for c in candles]; self.h = [c[2] for c in candles]
@@ -230,31 +290,29 @@ class Brain:
 
 
     def score_smooth(self, i):
-        """v2.1 multi-horizon score at completed bar i.
+        """v3 HTF direction at completed bar i.
 
-        Weighted lags 0/5/10/20 bars so one short-horizon bar cannot
-        flip the direction alone. Returns (score, detail); detail adds
-        raw_score (last bar), lag_scores, and stable = smoothed sign
-        identical for the last PERSIST_BARS completed bars."""
+        Direction = 60% HTF (M30/H1/H4 completed bars) + 40% M5
+        timing. The old M1 consensus/ridge is kept in detail for
+        the dashboard only — it no longer decides direction.
+        Returns (score, detail) or (None, detail) if HTF history
+        is insufficient; caller must hold entry, never fall back
+        to the short-horizon score."""
         raw, detail = self.score(i)
-        lags = {}
-        smoothed = 0.0
-        for lag, w in zip(SMOOTH_LAGS, SMOOTH_WEIGHTS):
-            s = raw if lag == 0 else self.score(max(i - lag, 0))[0]
-            lags[str(lag)] = round(s, 4)
-            smoothed += w * s
-        # Stability of the smoothed sign over recent completed bars.
-        signs = []
-        for k in range(PERSIST_BARS):
-            j = i - k
-            if j < 0:
-                break
-            s = sum(w * self.score(max(j - lag, 0))[0]
-                    for lag, w in zip(SMOOTH_LAGS, SMOOTH_WEIGHTS))
-            signs.append(sgn(s))
+        htf, parts = htf_score(self.htf, self.now_ts)
+        timing = timing_score(self.m5, self.now_ts)
         detail = dict(detail)
         detail['raw_score'] = round(raw, 4)
-        detail['lag_scores'] = lags
-        detail['stable'] = bool(signs) and len(set(signs)) == 1 and signs[0] != 0
-        detail['version'] = 'v2.2'
-        return smoothed, detail
+        detail['htf'] = parts
+        detail['htf_score'] = round(htf, 4) if htf is not None else None
+        detail['timing_m5'] = round(timing, 4) if timing is not None else None
+        detail['version'] = 'v3-htf'
+        if htf is None or timing is None:
+            detail['stable'] = False
+            detail['error'] = 'data HTF M30/H1/H4 kurang (<60 bar selesai)'
+            return None, detail
+        blended = HTF_BLEND * htf + TIMING_BLEND * timing
+        # HTF sign itself must not have flipped on the last TF closes:
+        # stable = HTF and blend agree in sign (timing cannot override).
+        detail['stable'] = sgn(blended) == sgn(htf) and blended != 0
+        return blended, detail

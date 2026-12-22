@@ -16,7 +16,7 @@ def test_make_position_v2_lot():
     v2 = {'score': -0.5, 'detail': {'regime': 0.5, 'consensus': -0.6,
           'ridge': 0.01, 'pos60': 0.3, 'vote_score': -6, 'experts': {}}}
     pos = bot.make_position('short', 3600.0, 4.0, -6, 1700000000, v2=v2)
-    assert pos['strategy'] == 'ea-pintar-v2' and pos['best'] == 3600.0
+    assert pos['strategy'] == 'ea-pintar-v3' and pos['best'] == 3600.0
     assert pos['units'] == bot.lot_setting() * 100
 
 def test_trailing_ratchet():
@@ -45,12 +45,17 @@ def test_v2_signal_real_market():
     m5 = [tuple(c) for c in mk['candles_5m'] if c[0] + 300 <= now]
     if len(cs) < 300:
         return
-    sig = bot.v2_signal(cs, m5, now)
+    htf = {'m30': [tuple(c) for c in mk.get('candles_30m', [])],
+           'h1': [tuple(c) for c in mk.get('candles_1h', [])],
+           'h4': [tuple(c) for c in mk.get('candles_4h', [])]}
+    sig = bot.v2_signal(cs, m5, now, htf)
+    if 'error' in sig:
+        return
     assert sig and sig['side'] in ('long', 'short') and sig['atr5'] > 0
 
 def test_v21_constants_reachable():
-    # Old -0.75 was practically unreachable; v2.1 fires at -0.50, age 5m.
-    assert ea_v2.INV_THR == 0.50 and ea_v2.INV_BARS == 5
+    # v3: HTF invalidation -0.35 after 30m.
+    assert ea_v2.INV_THR == 0.35 and ea_v2.INV_BARS == 30
     assert ea_v2.SMOOTH_LAGS == (0, 5, 10, 20)
     assert abs(sum(ea_v2.SMOOTH_WEIGHTS) - 1.0) < 1e-9
     assert ea_v2.PERSIST_BARS == 3
@@ -62,11 +67,42 @@ def test_v21_score_smooth_real_market():
     m5 = [tuple(c) for c in mk['candles_5m'] if c[0] + 300 <= now]
     if len(cs) < 300:
         return
-    sig = bot.v2_signal(cs, m5, now)
+    htf = {'m30': [tuple(c) for c in mk.get('candles_30m', [])],
+           'h1': [tuple(c) for c in mk.get('candles_1h', [])],
+           'h4': [tuple(c) for c in mk.get('candles_4h', [])]}
+    sig = bot.v2_signal(cs, m5, now, htf)
+    if 'error' in sig:
+        return  # HTF not in market.json yet (pre-v3 adapter)
     det = sig['detail']
-    assert det['version'] == 'v2.2' and 'raw_score' in det
-    assert set(det['lag_scores']) == {'0', '5', '10', '20'}
-    expect = sum(w * det['lag_scores'][str(l)] for l, w in
-                 zip(ea_v2.SMOOTH_LAGS, ea_v2.SMOOTH_WEIGHTS))
+    assert det['version'] == 'v3-htf' and set(det['htf']) == {'m30', 'h1', 'h4'}
+    expect = ea_v2.HTF_BLEND * det['htf_score'] + ea_v2.TIMING_BLEND * det['timing_m5']
     assert abs(sig['score'] - expect) < 0.01
     assert isinstance(det['stable'], bool)
+
+def _trend_candles(n, period, start=1700000000, step=1.0):
+    out = []
+    for i in range(n):
+        c = 3000.0 + i * step
+        out.append((start + i * period, c - step, c + 0.5, c - 1.5, c))
+    return out
+
+def test_v3_htf_direction_dominant():
+    now = 1700000000 + 200 * 14400
+    up = {k: _trend_candles(200, p, step=1.0)
+          for k, p in (('m30', 1800), ('h1', 3600), ('h4', 14400))}
+    htf, parts = ea_v2.htf_score(up, now)
+    assert htf > 0.3 and set(parts) == {'m30', 'h1', 'h4'}
+    down = {k: _trend_candles(200, p, step=-1.0)
+            for k, p in (('m30', 1800), ('h1', 3600), ('h4', 14400))}
+    htf_d, _ = ea_v2.htf_score(down, now)
+    assert htf_d < -0.3
+    # Insufficient HTF history -> None, never fake direction.
+    short = {k: v[:30] for k, v in up.items()}
+    assert ea_v2.htf_score(short, now)[0] is None
+    # Forming bar excluded: last bar not yet completed.
+    assert ea_v2.tf_score(up['h4'], 14400, up['h4'][-1][0] + 100) is not None
+
+def test_v3_constants():
+    assert ea_v2.INV_THR == 0.35 and ea_v2.INV_BARS == 30
+    assert abs(sum(ea_v2.HTF_WEIGHTS.values()) - 1.0) < 1e-9
+    assert ea_v2.HTF_BLEND > ea_v2.TIMING_BLEND

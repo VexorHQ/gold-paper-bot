@@ -831,14 +831,25 @@ def feed(c, symbol=None, market_file=None):
     def conv(cs): return [[int(x.time), x.open, x.high, x.low, x.close,
                            int(getattr(x, "tick_volume", 0) or 0)] for x in cs]
     cache = _CANDLE_CACHE.get(symbol) if DAEMON else None
+    # HTF candles for EA v3 direction (M30/H1/H4 structure, Junes
+    # 22 Dec 2026: short-horizon signal flipped before TP). 300 bars
+    # each so EMA50 is real on H4; merged incrementally like M1/M5.
     if cache and time.time() - cache["ts"] < 180 and len(cache["m1"]) >= 900:
         m1 = merge_candles(cache["m1"], conv(c.get_candles(symbol, "M1", 4)))
         m5 = merge_candles(cache["m5"], conv(c.get_candles(symbol, "M5", 3)))
+        htf = {tf: merge_candles(cache.get(tf) or
+                                 conv(c.get_candles(symbol, tf.upper(), 300)),
+                                 conv(c.get_candles(symbol, tf.upper(), 2)),
+                                 cap=300)
+               for tf in ("m30", "h1", "h4")}
     else:
         m1 = conv(c.get_candles(symbol, "M1", 1000))
         m5 = conv(c.get_candles(symbol, "M5", 1000))
+        htf = {tf: conv(c.get_candles(symbol, tf.upper(), 300))
+               for tf in ("m30", "h1", "h4")}
     if DAEMON:
-        _CANDLE_CACHE[symbol] = {"m1": m1, "m5": m5, "ts": time.time()}
+        _CANDLE_CACHE[symbol] = {"m1": m1, "m5": m5, **htf,
+                                 "ts": time.time()}
     acc = account_summary(c)
     tick = capture_tick(c, wait=1.0, symbol=symbol)
     data = {"ts": int(time.time()), "source": f"Exness {symbol}", "symbol": symbol,
@@ -847,7 +858,9 @@ def feed(c, symbol=None, market_file=None):
             "spread": tick["spread"] if tick else None,
             "bid": tick["bid"] if tick else None,
             "ask": tick["ask"] if tick else None, "candles_1m": m1,
-            "candles_5m": m5, "balance": acc.account.balance,
+            "candles_5m": m5, "candles_30m": htf["m30"],
+            "candles_1h": htf["h1"], "candles_4h": htf["h4"],
+            "balance": acc.account.balance,
             "equity": acc.equity, "currency": acc.account.currency}
     tmp = market_path + ".tmp"
     with open(tmp, "w") as f: json.dump(data, f)

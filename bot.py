@@ -506,18 +506,24 @@ def v2_levels(entry, d, atr5, regime):
         "regime": round(regime, 3),
     }
 
-def v2_signal(cs, m5, now_ts):
-    """EA v2.1 multi-horizon score on completed bars only.
-    Returns dict(side, score, detail, atr5) or None if data/model
-    insufficient — caller must NOT fall back to the old vote."""
+def v2_signal(cs, m5, now_ts, htf=None):
+    """EA v3 HTF direction: 60% M30/H1/H4 structure + 40% M5 timing,
+    completed bars only. Returns dict(side, score, detail, atr5) or
+    None/error if HTF data insufficient — caller must NOT fall back
+    to the old short-horizon vote."""
     if not EA_V2 or len(cs) < 300 or len(m5) < 30:
         return None
     try:
         import ea_v2
         brain = ea_v2.Brain([tuple(c) for c in cs],
                             [tuple(c) for c in m5],
-                            ea_v2.load_model(), indicator_vote)
+                            ea_v2.load_model(), indicator_vote,
+                            htf={k: [tuple(c) for c in v]
+                                 for k, v in (htf or {}).items()},
+                            now_ts=now_ts)
         score, detail = brain.score_smooth(len(cs) - 1)
+        if score is None:
+            return {"error": detail.get("error", "data HTF kurang")}
         return {"side": "long" if score >= 0 else "short",
                 "score": round(score, 4), "detail": detail,
                 "atr5": brain.atr_at(now_ts)}
@@ -817,14 +823,16 @@ def make_position(side, entry, atr5, vote_score, opened_ts, v2=None):
     if v2:
         det = v2["detail"]
         pos.update({
-            "strategy": "ea-pintar-v2", "best": entry,
+            "strategy": "ea-pintar-v3", "best": entry,
             "v2_score": v2["score"], "v2_consensus": det["consensus"],
             "v2_ridge": det["ridge"], "v2_pos60": det["pos60"],
             "v2_experts": det["experts"],
-            "alasan": (f"skor {v2['score']:.2f} konsensus "
-                       f"{det['consensus']:.2f} ridge {det['ridge']:.3f} "
-                       f"rezim {det['regime']:.2f} pos60 {det['pos60']} "
-                       f"vote {det['vote_score']:+d}"),
+            "alasan": (f"skor HTF {v2['score']:.2f} "
+                       f"(M30 {det.get('htf', {}).get('m30')} "
+                       f"H1 {det.get('htf', {}).get('h1')} "
+                       f"H4 {det.get('htf', {}).get('h4')} "
+                       f"timingM5 {det.get('timing_m5')}) "
+                       f"rezim {det['regime']:.2f} pos60 {det['pos60']}"),
         })
     return pos
 
@@ -961,7 +969,7 @@ def close_position(st, events, exit_px, reason, when_ts, pos=None):
     st["position"] = poss[0] if poss else None
 
 def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
-            bid=None, ask=None):
+            bid=None, ask=None, htf=None):
     """Replay every completed 1m bar newer than st['last_bar'].
     Entries only on bars ending within 12 minutes of now (no stale
     backfill trades after downtime); position management replays all
@@ -1125,15 +1133,15 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
             close_position(st, events, pos["tp"], "TP", now_ts, pos)
         elif now_ts - pos["opened"] >= pos.get("time_exit_sec", 60*60):
             close_position(st, events, px, "time", now_ts, pos)
-        elif (pos.get("strategy") == "ea-pintar-v2"
-              and now_ts - pos["opened"] >= 300
+        elif (pos.get("strategy") in ("ea-pintar-v2", "ea-pintar-v3")
+              and now_ts - pos["opened"] >= 1800
               and d * (px - pos["entry"]) < 0):
-            # Early invalidation v2.1: multi-horizon score flipped
-            # against a losing position >=5m old beyond -0.50 (the old
+            # Early invalidation v3: HTF-blend score flipped
+            # against a losing position >=30m old beyond -0.35 (the old
             # -0.75 was practically unreachable) -> exit now, not ride
             # to full SL.
-            _v2 = v2_signal(cs, m5, now_ts)
-            if _v2 and "score" in _v2 and d * _v2["score"] < -0.50:
+            _v2 = v2_signal(cs, m5, now_ts, htf)
+            if _v2 and "score" in _v2 and d * _v2["score"] < -0.35:
                 close_position(st, events, px, "invalidasi", now_ts, pos)
         if any(p is pos for p in all_positions(st)) and arm_profit_lock(pos, px, px,
                                               armed_ts=now_ts):
@@ -1182,15 +1190,15 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                    if _m_ok and _m_need and _m_free is not None
                    else 999)
     _opened_now = 0
-    _v2 = v2_signal(cs, m5, now_ts) if EA_V2 else None
+    _v2 = v2_signal(cs, m5, now_ts, htf) if EA_V2 else None
     if EA_V2 and (not _v2 or "side" not in _v2):
         events.append(f"EA v2 sinyal tidak tersedia: "
                       f"{(_v2 or {}).get('error', 'data kurang')} — entry ditahan, tidak fallback voting lama")
-    # v2.1: entry only when smoothed sign stable 3 completed bars —
-    # a one-bar short-horizon flip no longer opens a position.
+    # v3: entry only when HTF blend and HTF sign agree — M5 timing
+    # alone can no longer flip the direction against M30/H1/H4.
     _v2_stable = bool(_v2 and _v2.get("detail", {}).get("stable"))
     if EA_V2 and _v2 and "side" in _v2 and not _v2_stable and not all_positions(st):
-        events.append("EA v2.1 arah belum stabil 3 bar — entry ditahan sebentar")
+        events.append("EA v3 HTF vs timing M5 belum searah — entry ditahan sebentar")
     entry_dir = (_v2["side"] if _v2 and "side" in _v2 and _v2_stable
                  else None if EA_V2 else ind_dir)
     while (next_entry_due(st, now_ts) and _opened_now < _margin_cap
@@ -1288,12 +1296,12 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         "levels_atr5": ({"sl": 3.5, "tp": 4.5, "be_trig": 0.15, "lock": 0.1125}
                         if EA_V2 else
                         {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5}),
-        "strategy": "ea-pintar-v2" if EA_V2 else "voting-winrate75",
+        "strategy": "ea-pintar-v3" if EA_V2 else "voting-winrate75",
         "v2": ({"score": _v2["score"], "side": _v2["side"], **_v2["detail"]}
                if EA_V2 and _v2 and "score" in _v2 else None),
         "profit_goal": PROFIT_GOAL, "profit_cap_pct": PROFIT_CAP_PCT, "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
-        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "min_parallel_positions": MIN_PARALLEL_POSITIONS, "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": ("EA Pintar v2.1: 1 posisi, selalu open saat flat + arah stabil 3 bar, skor multi-horizon 0/5/10/20m; tanpa layer/paralel/bypass"
+        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "min_parallel_positions": MIN_PARALLEL_POSITIONS, "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": ("EA Pintar v3 HTF: 1 posisi, selalu open saat flat, arah 60% M30/H1/H4 + 40% timing M5; tanpa layer/paralel/bypass"
                             if EA_V2 else
                             "metode tadi malam: 1 posisi saja, selalu open saat flat; tanpa layer/paralel/bypass"),
         "layer_rule": "layer dimatikan",
@@ -1312,11 +1320,11 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
       ("data",(f"Data {SYMBOL} segar (candle terakhir {_age_txt} lalu)"
                if market_fresh else
                f"Data {SYMBOL} BASI — candle terakhir {_age_txt} lalu (pasar tutup/feed berhenti); harga & indikator bukan live, entry ditahan"),market_fresh),
-      ("arah",(f"Arah EA Pintar v2.1: {(_v2['side']).upper()} skor multi-horizon {_v2['score']:.2f} (mentah {_v2['detail'].get('raw_score', 0):.2f}, stabil {_v2['detail'].get('stable')}) (konsensus {_v2['detail']['consensus']:.2f}, ridge {_v2['detail']['ridge']:.3f}, rezim {_v2['detail']['regime']:.2f})"
+      ("arah",(f"Arah EA Pintar v3 HTF: {(_v2['side']).upper()} skor {_v2['score']:.2f} (HTF {_v2['detail'].get('htf_score')} M30 {_v2['detail'].get('htf',{}).get('m30')} H1 {_v2['detail'].get('htf',{}).get('h1')} H4 {_v2['detail'].get('htf',{}).get('h4')}, timing M5 {_v2['detail'].get('timing_m5')}, searah {_v2['detail'].get('stable')})"
                if EA_V2 and _v2 and "score" in _v2 else
                f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator"),True),
       ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} — tanpa gate minimum",True),
-      ("sltp",(f"EA Pintar v2.1 {SYMBOL} lot {lot_setting():.2f}: SL 3,5×ATR5 + TP adaptif rezim + kunci +0,1125×ATR5 setelah gerak 0,15×ATR5 + trailing + invalidasi skor berbalik -0,50 (≥5 mnt) + time-exit 120 mnt (risiko ekor: 1 SL penuh menghapus banyak win kecil)"
+      ("sltp",(f"EA Pintar v3 HTF {SYMBOL} lot {lot_setting():.2f}: arah M30/H1/H4, SL 3,5×ATR5 + TP adaptif rezim + kunci +0,1125×ATR5 setelah gerak 0,15×ATR5 + trailing + invalidasi HTF berbalik -0,35 (≥30 mnt) + time-exit 120 mnt (risiko ekor: 1 SL penuh menghapus banyak win kecil)"
                if EA_V2 else
                f"Winrate-75 {SYMBOL}: SL {W75_SL_ATR5:g}×ATR5 + TP {W75_TP_ATR5:g}×ATR5 + kunci profit +{W75_LOCK_ATR5:g}×ATR5 setelah gerak {W75_BE_TRIG_ATR5:g}×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus banyak win kecil)"),True),
       ("rsi",f"RSI {(r_live[-1] if r_live else 50):.1f} (candle berjalan MT5) ikut dianalisis — bukan penghalang entry",True),
@@ -1389,13 +1397,16 @@ def main():
     # Primary data: latest Exness candles; fallback biquote (gold only).
     # Completed bars drive replay/management; the forming bar + live
     # bid drive the indicator vote, like the MT5 chart.
-    cs = m5 = None; price = None; forming = forming_m5 = None; bid = ask = None
+    cs = m5 = None; price = None; forming = forming_m5 = None; bid = ask = None; htf = None
     try:
         mk = json.load(open(MARKET))
         if time.time() - mk["ts"] < 180 and mk["candles_1m"]:
             now_s = time.time()
             all1 = [tuple(c) for c in mk["candles_1m"]]
             all5 = [tuple(c) for c in mk["candles_5m"]]
+            htf = {k: [tuple(c) for c in mk.get(f"candles_{k}", [])]
+                   for k in ("30m", "1h", "4h")}
+            htf = {"m30": htf["30m"], "h1": htf["1h"], "h4": htf["4h"]}
             cs = [c for c in all1 if c[0] + 60 <= now_s]
             forming = all1[-1] if all1 and all1[-1][0] + 60 > now_s else None
             m5 = [c for c in all5 if c[0] + 300 <= now_s]
@@ -1418,7 +1429,7 @@ def main():
         m5 = candles_5m(); SOURCE = "biquote (fallback)"
     events, floating = process(st, cs, price, time.time(), m5,
                                forming=forming, forming_m5=forming_m5,
-                               bid=bid, ask=ask)
+                               bid=bid, ask=ask, htf=htf)
     tmp=STATE+".tmp"
     with open(tmp,"w") as f: json.dump(st,f)
     os.replace(tmp,STATE)
