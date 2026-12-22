@@ -5,8 +5,8 @@ import bot, exness_adapter as ea
 
 def test_reverted_levels():
     lv = bot.w75_levels(3620.0, 1, 2.8)
-    # metode tadi malam: SL 5x, TP 1.5x, trig 0.2x, lock 0.1x ATR5
-    assert abs((3620.0 - lv["sl"]) - 14.0) < 1e-6
+    # SL 3x (22 Des 2026), TP 1.5x, trig 0.2x, lock 0.1x ATR5
+    assert abs((3620.0 - lv["sl"]) - 8.4) < 1e-6
     assert abs((lv["tp"] - 3620.0) - 4.2) < 1e-6
     assert abs((lv["be_trig_px"] - 3620.0) - 0.56) < 1e-6
     assert abs((lv["lock_px"] - 3620.0) - 0.28) < 1e-6
