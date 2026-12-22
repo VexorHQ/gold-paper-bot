@@ -156,7 +156,10 @@ def mt5_lock_sl(leg, price_open, spread=0.2):
     want = round(leg["sl"], 2)
     if not leg.get("be") or not price_open:
         return want
-    buf = max(0.1, (spread or 0.2) * 0.5)
+    # Floor above spread+slippage (team audit 22 Dec 21:40 WIB):
+    # 0.10 floor sat under the 0.20 spread, so a "locked profit"
+    # routinely filled as a loss. Minimum locked profit 0.35pt.
+    buf = max(0.35, (spread or 0.2) * 1.75)
     if leg["side"] == "long":
         return round(max(want, price_open + buf), 2)
     return round(min(want, price_open - buf), 2)
@@ -199,6 +202,28 @@ def crossed_tp(leg, tick):
     return (px - float(leg["tp"])) * d >= 0
 
 
+def verify_sltp(c, ticket, want_sl, want_tp, tries=3):
+    """Read-back: True book carries wanted SL/TP, False book shows
+    the ticket with different SL/TP, None ticket not on book /
+    read unavailable (invisible-leg case: cannot verify, do not
+    punish)."""
+    seen = False
+    for i in range(tries):
+        try:
+            book = live_positions(c)
+        except Exception:
+            return None
+        for q in book:
+            if getattr(q, "ticket", None) == ticket:
+                seen = True
+                if (abs((q.sl or 0) - want_sl) <= 0.011
+                        and abs((q.tp or 0) - want_tp) <= 0.011):
+                    return True
+        if i < tries - 1:
+            time.sleep(0.3)
+    return False if seen else None
+
+
 def push_sltp_or_close_profit(c, symbol, leg, ticket, price_open,
                               volume, tick, tag):
     """Push paper SL/TP (incl. armed profit-lock) to an MT5 leg by
@@ -225,12 +250,40 @@ def push_sltp_or_close_profit(c, symbol, leg, ticket, price_open,
             _GHOST_TICKETS.add(ticket)
             return f"profit leg ditutup market {tag} (lewat TP/lock): {res}"
         return f"profit leg close GAGAL {tag}: {res}"
-    res = c.modify_sl_tp(symbol, ticket, sl=want_sl, tp=want_tp)
+    # Read-back verification (team audit 22 Dec 21:40 WIB): modify
+    # retcode-ok was trusted blindly, yet the book repeatedly kept
+    # the wide original SL (lock existed in paper only, ~68% of
+    # detailed gross loss). Verify the book actually carries the
+    # wanted SL/TP, retry the modify, and if it still does not
+    # stick while profit/lock is at stake, close at market.
+    res = None
+    for attempt in range(3):
+        res = c.modify_sl_tp(symbol, ticket, sl=want_sl, tp=want_tp)
+        if getattr(res, "retcode", None) == 10036:
+            _GHOST_TICKETS.add(ticket)
+            return f"sl/tp sync {tag}: sudah tertutup di MT5 (10036)"
+        if not retcode_ok(res):
+            break
+        verified = verify_sltp(c, ticket, want_sl, want_tp)
+        if verified is True:
+            return f"SL/TP synced+verified {tag}"
+        if verified is None:
+            return f"SL/TP synced {tag} (read-back tak tersedia: buku kosong)"
+        if attempt < 2:
+            time.sleep(0.3)
+    else:
+        res = res  # verified mismatch after retries
     if retcode_ok(res):
-        return f"SL/TP synced {tag}"
-    if getattr(res, "retcode", None) == 10036:
-        _GHOST_TICKETS.add(ticket)
-        return f"sl/tp sync {tag}: sudah tertutup di MT5 (10036)"
+        # Modify accepted but book never showed the wanted SL/TP.
+        if in_profit or leg.get("be"):
+            cres = c.close_position(symbol, ticket, lots=volume,
+                                    pos_type="BUY" if d > 0 else "SELL")
+            if retcode_ok(cres) or getattr(cres, "retcode", None) == 10036:
+                _GHOST_TICKETS.add(ticket)
+                return (f"modify tak terverifikasi 3x {tag}; profit/lock "
+                        f"ditutup market: {cres}")
+            return f"modify tak terverifikasi+close GAGAL {tag}: {cres}"
+        return f"sl/tp sync FAILED {tag}: modify ok tapi buku tak berubah"
     if in_profit:
         cres = c.close_position(symbol, ticket, lots=volume,
                                 pos_type="BUY" if d > 0 else "SELL")
@@ -1052,7 +1105,7 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
             p = matched.get(lt)
             if not p:
                 continue
-            _tk = cached_tick(symbol, max_age=10.0)
+            _tk = cached_tick(symbol, max_age=2.5) or capture_tick(c, wait=1.5, symbol=symbol)
             want_sl = mt5_lock_sl(leg, getattr(p, "price_open", 0),
                                   (_tk or {}).get("spread", 0.2))
             if (abs((p.sl or 0) - want_sl) > 0.005
@@ -1320,10 +1373,11 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
                                       (tick or {}).get("spread", 0.2))
                 if abs((q.sl or 0) - want_sl) > 0.005 or abs((q.tp or 0) - round(leg["tp"], 2)) > 0.005:
                     try:
-                        mres = c.modify_sl_tp(symbol, q.ticket,
-                                              sl=want_sl,
-                                              tp=round(leg["tp"], 2))
-                        events.append(f"SL/TP dipasang sesudah open {lt}: {mres}")
+                        events.append(push_sltp_or_close_profit(
+                            c, symbol, leg, q.ticket,
+                            getattr(q, "price_open", 0),
+                            getattr(q, "volume", lots), tick, lt)
+                            + " (sesudah open, terverifikasi)")
                     except Exception as e:
                         events.append(f"SL/TP sesudah open GAGAL {lt}: {e}")
             if opened or retcode_ok(res):
