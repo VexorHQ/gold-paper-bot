@@ -7,7 +7,7 @@ posisi saat START, pakai semua teknik/indikator sebagai
 voting arah (EMA/SMA, RSI, MACD, Stochastic, Bollinger, ADX, CCI,
 Williams %R, ROC, Ichimoku, Donchian, VWAP, Parabolic SAR, ATR, tren
 M5). WINRATE-75 DEMO (Junes 18 Dec 2026 "gimanapun caranya harus
-tercapai"): SL 3xATR5 (diperketat 22 Des 2026 atas pilihan Junes; entry baru saja), TP 1.5xATR5, kunci profit (SL digeser ke
+tercapai"): SL 2xATR5 (diperketat 22 Des 2026 atas pilihan Junes; entry baru saja), TP 1.5xATR5, kunci profit (SL digeser ke
 entry+0.1xATR5) begitu harga bergerak searah 0.2xATR5, time-exit 10 jam.
 Backtest PAXG 5m Jun-Nov 2026 always-open: winrate 78.2%, PF 1.33.
 RISIKO EKOR: satu SL penuh ~15 poin lot 0.05 = ~Rp1.4jt, menghapus
@@ -42,9 +42,9 @@ PAIR_CFG = {
                 "market": "market.json", "spread": 0.30, "label": "EMAS",
                 # REVERT 22 Dec 2026 (Junes: "kembali ke metode
                 # tadi malam"), then SL tightened 5.0 -> 3.0 on
-                # 22 Dec 2026 13:44 WIB (Junes chose SL 3xATR5).
+                # 22 Dec 2026 13:44 WIB (SL 3xATR5), then 2.0 at 13:57 WIB.
                 # New entries only; open position keeps stored SL.
-                "sl_atr5": 3.0, "tp_atr5": 1.5,
+                "sl_atr5": 2.0, "tp_atr5": 1.5,
                 "be_trig_atr5": 0.2, "lock_atr5": 0.1},
     "BTCUSDm": {"contract": 1.0, "state": "state_btc.json",
                 "market": "market_btc.json", "spread": 6.4, "label": "BITCOIN",
@@ -1055,7 +1055,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     # --- OPEN ON START (aggressive demo, Junes 17 Dec 2026) ---
     # Whenever bot is START/enabled and flat with fresh data, open a
     # position immediately in the all-indicator vote direction.
-    # Winrate-75 levels: gold SL 3xATR5, TP 1.5xATR5, profit lock.
+    # Winrate-75 levels: gold SL 2xATR5, TP 1.5xATR5, profit lock.
     # Live series = completed bars + forming MT5 candle updated to the
     # live bid (MT5 candles are bid OHLC; `price` here is mid). This is
     # what the MT5 chart indicators show right now.

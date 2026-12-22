@@ -82,7 +82,7 @@ class AdapterLegs(unittest.TestCase):
 
 class RevertedSLTP(unittest.TestCase):
     def test_config(self):
-        assert bot.PAIR_CFG["XAUUSDm"]["sl_atr5"] == 3.0
+        assert bot.PAIR_CFG["XAUUSDm"]["sl_atr5"] == 2.0
         assert bot.PAIR_CFG["XAUUSDm"]["tp_atr5"] == 1.5
         assert bot.PAIR_CFG["BTCUSDm"]["sl_atr5"] == 4.0
         assert bot.PAIR_CFG["BTCUSDm"]["tp_atr5"] == 1.5
