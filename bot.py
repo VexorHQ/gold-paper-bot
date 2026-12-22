@@ -134,7 +134,8 @@ LAYER_VOTE_MIN = 4
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 # EA Pintar v2 live demo (Junes ACC 22 Dec 2026 17:30 WIB): gold new
 # entries only; open legacy position keeps its stored levels. BTC off.
-EA_V2 = SYMBOL == "XAUUSDm"
+EA_V2 = False  # replaced 22 Dec 22:08 WIB by exact 21 Dec payoff method
+PAYOFF21 = SYMBOL == "XAUUSDm"
 
 def fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -506,12 +507,58 @@ def v2_levels(entry, d, atr5, regime):
         "regime": round(regime, 3),
     }
 
+def payoff21_levels(entry, d, atr5):
+    """Exact 21 Dec always-open payoff exits: SL 2xATR5, TP 2R
+    (=4xATR5), BE-lock after +1R (=2xATR5), time-exit 10h.
+    Lock floor 0.35pt = execution fix above spread (21 Dec design
+    locked at entry; MT5 gap/spread turned entry-locks into losses)."""
+    dist = 2.0 * atr5
+    return {"sl": entry - d * dist, "tp": entry + d * 2.0 * dist,
+            "risk_dist": dist, "atr5": round(atr5, 3),
+            "be_trig_px": entry + d * dist,
+            "lock_px": entry + d * 0.35,
+            "lock_trail": dist - 0.35,
+            "time_exit_sec": 10 * 60 * 60, "tp_mult": 4.0}
+
+def payoff21_signal(cs, m5):
+    """Exact 21 Dec decide(): M15 regime EMA20/50+slope, range fade
+    to 20-bar mid, breakout 20-bar momentum. Completed M1 bars
+    aggregated to M15 buckets; always returns a direction."""
+    buckets = {}
+    for c in cs:
+        k = int(c[0]) // 900 * 900
+        b = buckets.get(k)
+        if b is None: buckets[k] = [k, c[1], c[2], c[3], c[4]]
+        else:
+            b[2] = max(b[2], c[2]); b[3] = min(b[3], c[3]); b[4] = c[4]
+    m15 = [buckets[k] for k in sorted(buckets)]
+    # drop last bucket if incomplete (<15 M1 bars in it)
+    if m15 and sum(1 for c in cs if int(c[0]) // 900 * 900 == m15[-1][0]) < 15:
+        m15 = m15[:-1]
+    if len(m15) < 55:
+        return None
+    closes = [c[4] for c in m15]; price = closes[-1]
+    e20 = ema(closes, 20); e50 = ema(closes, 50)
+    a5 = atr5_of(m5, 0)
+    slope = (e20[-1] - e20[-11]) / a5 if a5 else 0
+    hi = max(c[2] for c in m15[-20:-1]); lo = min(c[3] for c in m15[-20:-1])
+    mid = (hi + lo) / 2
+    if price > hi: side, regime = "long", "breakout_up"
+    elif price < lo: side, regime = "short", "breakout_down"
+    elif e20[-1] > e50[-1] and slope > 0.05: side, regime = "long", "trend_up"
+    elif e20[-1] < e50[-1] and slope < -0.05: side, regime = "short", "trend_down"
+    elif price >= mid: side, regime = "short", "range"
+    else: side, regime = "long", "range"
+    return {"side": side, "regime": regime, "atr5": a5,
+            "score": round(slope, 4)}
+
+
 def v2_signal(cs, m5, now_ts, htf=None):
     """EA v3 HTF direction: 60% M30/H1/H4 structure + 40% M5 timing,
     completed bars only. Returns dict(side, score, detail, atr5) or
     None/error if HTF data insufficient — caller must NOT fall back
     to the old short-horizon vote."""
-    if not EA_V2 or len(cs) < 300 or len(m5) < 30:
+    if len(cs) < 300 or len(m5) < 30:
         return None
     try:
         import ea_v2
@@ -806,9 +853,10 @@ def consume_next_entry(st, now_ts=None):
     st["pending_next_entries"] = 0
     return "flat"
 
-def make_position(side, entry, atr5, vote_score, opened_ts, v2=None):
+def make_position(side, entry, atr5, vote_score, opened_ts, v2=None, payoff=None):
     d = 1 if side == "long" else -1
-    levels = (v2_levels(entry, d, atr5, v2["detail"]["regime"])
+    levels = (payoff21_levels(entry, d, atr5) if payoff else
+              v2_levels(entry, d, atr5, v2["detail"]["regime"])
               if v2 else w75_levels(entry, d, atr5))
     pos = {"symbol": SYMBOL, "contract_size": CONTRACT,
             "side": side, "entry": entry,
@@ -820,6 +868,9 @@ def make_position(side, entry, atr5, vote_score, opened_ts, v2=None):
             "opened_iso": datetime.fromtimestamp(
                 opened_ts, timezone.utc).isoformat(),
             "entry_id": f"{int(opened_ts)}-{side}"}
+    if payoff:
+        pos.update({"strategy": "payoff-21des",
+                    "alasan": f"metode 21 Des M15 {payoff['regime']} SL2xATR5 TP2R BE+1R"})
     if v2:
         det = v2["detail"]
         pos.update({
@@ -1080,7 +1131,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         # or parallel-floor top-up opens ONLY in live block (live
         # bid/ask+vote), never backdated to a replayed bar close.
         # In-loop replay entry is the flat case only.
-        if (sig != "none" and not EA_V2 and next_entry_due(st, bar_end)
+        if (sig != "none" and not EA_V2 and not PAYOFF21 and next_entry_due(st, bar_end)
                 and not all_positions(st)
                 and pending_next_entries(st) == 0
                 and not bypass_due_positions(st, bar_end)
@@ -1191,6 +1242,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                    else 999)
     _opened_now = 0
     _v2 = v2_signal(cs, m5, now_ts, htf) if EA_V2 else None
+    _pay = payoff21_signal(cs, m5) if PAYOFF21 else None
     if EA_V2 and (not _v2 or "side" not in _v2):
         events.append(f"EA v2 sinyal tidak tersedia: "
                       f"{(_v2 or {}).get('error', 'data kurang')} — entry ditahan, tidak fallback voting lama")
@@ -1199,8 +1251,9 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     _v2_stable = bool(_v2 and _v2.get("detail", {}).get("stable"))
     if EA_V2 and _v2 and "side" in _v2 and not _v2_stable and not all_positions(st):
         events.append("EA v3 HTF vs timing M5 belum searah — entry ditahan sebentar")
-    entry_dir = (_v2["side"] if _v2 and "side" in _v2 and _v2_stable
-                 else None if EA_V2 else ind_dir)
+    entry_dir = (_pay["side"] if PAYOFF21 and _pay else
+                 _v2["side"] if _v2 and "side" in _v2 and _v2_stable
+                 else None if EA_V2 or PAYOFF21 else ind_dir)
     while (next_entry_due(st, now_ts) and _opened_now < _margin_cap
            and entry_dir in ("long", "short") and bot_enabled()
            and pair_enabled() and fresh and margin_ok(price)
@@ -1210,12 +1263,12 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         d = 1 if entry_dir == "long" else -1
         # Executable entry: long pays ask, short receives bid.
         entry = (ask if d > 0 else bid) or (price + d * SPREAD / 2)
-        a5 = _v2["atr5"] if _v2 and "atr5" in _v2 else atr5_of(live_m5, a_live[-1])
-        dist = (3.5 if EA_V2 else W75_SL_ATR5) * a5
+        a5 = _pay["atr5"] if PAYOFF21 and _pay and _pay.get("atr5") else _v2["atr5"] if _v2 and "atr5" in _v2 else atr5_of(live_m5, a_live[-1])
+        dist = (2.0 if PAYOFF21 else 3.5 if EA_V2 else W75_SL_ATR5) * a5
         _trigger = consume_next_entry(st, now_ts)
         new_pos = make_position(entry_dir, entry, a5,
                                 _v2["detail"]["vote_score"] if _v2 and "detail" in _v2 else ind_score,
-                                now_ts, v2=_v2 if EA_V2 else None)
+                                now_ts, v2=_v2 if EA_V2 else None, payoff=_pay if PAYOFF21 else None)
         # entry_id is the MT5 comment tag: two entries in the same
         # second/side collided and mirrored as one leg.
         _ids = {p.get("entry_id") for p in all_positions(st)}
@@ -1238,7 +1291,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                   "next_entry_10m":
                   "next entry (floating>=10m per posisi) "}.get(_trigger, "")
         events.append(f"opened {_label}{entry_dir} @ {entry:.2f} sl {new_pos['sl']:.2f} tp {new_pos['tp']:.2f} "
-                      + (f"EA-v2 skor {_v2['score']:.2f} lot {lot_setting():.2f}" if EA_V2
+                      + (f"payoff21 {_pay['regime']} lot {lot_setting():.2f}" if PAYOFF21 and _pay else
+                         f"EA-v2 skor {_v2['score']:.2f} lot {lot_setting():.2f}" if EA_V2
                          else f"w75 vote {ind_score:+d}"))
     # Layering, SAME cycle: a profit lock armed in the live check
     # above (or a position reaching stuck>=10m, or a TP/SL hit that
@@ -1293,15 +1347,20 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         "halted": False,
         "spread": SPREAD if market_fresh else None,
         "atr_needed": 0, "mode": "aggressive-demo", "symbol": SYMBOL, "contract_size": CONTRACT, "pair_selection": pair_selection(),
-        "levels_atr5": ({"sl": 3.5, "tp": 4.5, "be_trig": 0.15, "lock": 0.1125}
+        "levels_atr5": ({"sl": 2.0, "tp": 4.0, "be_trig": 2.0, "lock": 0.35} if PAYOFF21 else
+                        {"sl": 3.5, "tp": 4.5, "be_trig": 0.15, "lock": 0.1125}
                         if EA_V2 else
                         {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5}),
-        "strategy": "ea-pintar-v3" if EA_V2 else "voting-winrate75",
-        "v2": ({"score": _v2["score"], "side": _v2["side"], **_v2["detail"]}
+        "strategy": "payoff-21des" if PAYOFF21 else "ea-pintar-v3" if EA_V2 else "voting-winrate75",
+        "v2": ({"score": _pay["score"], "side": _pay["side"], "regime": _pay["regime"]}
+               if PAYOFF21 and _pay else
+               {"score": _v2["score"], "side": _v2["side"], **_v2["detail"]}
                if EA_V2 and _v2 and "score" in _v2 else None),
         "profit_goal": PROFIT_GOAL, "profit_cap_pct": PROFIT_CAP_PCT, "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
-        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "min_parallel_positions": MIN_PARALLEL_POSITIONS, "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": ("EA Pintar v3 HTF: 1 posisi, selalu open saat flat, arah 60% M30/H1/H4 + 40% timing M5; tanpa layer/paralel/bypass"
+        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "min_parallel_positions": MIN_PARALLEL_POSITIONS, "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": ("Metode 21 Des payoff: 1 posisi selalu open saat flat, arah regime M15, SL 2xATR5 TP 2R BE+1R time-exit 10 jam; tanpa layer/paralel/bypass"
+                            if PAYOFF21 else
+                            "EA Pintar v3 HTF: 1 posisi, selalu open saat flat, arah 60% M30/H1/H4 + 40% timing M5; tanpa layer/paralel/bypass"
                             if EA_V2 else
                             "metode tadi malam: 1 posisi saja, selalu open saat flat; tanpa layer/paralel/bypass"),
         "layer_rule": "layer dimatikan",
@@ -1320,11 +1379,11 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
       ("data",(f"Data {SYMBOL} segar (candle terakhir {_age_txt} lalu)"
                if market_fresh else
                f"Data {SYMBOL} BASI — candle terakhir {_age_txt} lalu (pasar tutup/feed berhenti); harga & indikator bukan live, entry ditahan"),market_fresh),
-      ("arah",(f"Arah EA Pintar v3 HTF: {(_v2['side']).upper()} skor {_v2['score']:.2f} (HTF {_v2['detail'].get('htf_score')} M30 {_v2['detail'].get('htf',{}).get('m30')} H1 {_v2['detail'].get('htf',{}).get('h1')} H4 {_v2['detail'].get('htf',{}).get('h4')}, timing M5 {_v2['detail'].get('timing_m5')}, searah {_v2['detail'].get('stable')})"
+      ("arah",(f"Arah metode 21 Des M15: {(_pay['side']).upper()} regime {_pay['regime']} slope {_pay['score']}" if PAYOFF21 and _pay else f"Arah EA Pintar v3 HTF: {(_v2['side']).upper()} skor {_v2['score']:.2f} (HTF {_v2['detail'].get('htf_score')} M30 {_v2['detail'].get('htf',{}).get('m30')} H1 {_v2['detail'].get('htf',{}).get('h1')} H4 {_v2['detail'].get('htf',{}).get('h4')}, timing M5 {_v2['detail'].get('timing_m5')}, searah {_v2['detail'].get('stable')})"
                if EA_V2 and _v2 and "score" in _v2 else
                f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator"),True),
       ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} — tanpa gate minimum",True),
-      ("sltp",(f"EA Pintar v3 HTF {SYMBOL} lot {lot_setting():.2f}: arah M30/H1/H4, SL 3,5×ATR5 + TP adaptif rezim + kunci +0,1125×ATR5 setelah gerak 0,15×ATR5 + trailing + invalidasi HTF berbalik -0,35 (≥30 mnt) + time-exit 120 mnt (risiko ekor: 1 SL penuh menghapus banyak win kecil)"
+      ("sltp",(f"Metode 21 Des payoff {SYMBOL} lot {lot_setting():.2f}: SL 2xATR5, TP 2R, BE-lock setelah +1R, time-exit 10 jam (payoff backtest BTC avg win 2,93x avg loss, wr 27%)" if PAYOFF21 else f"EA Pintar v3 HTF {SYMBOL} lot {lot_setting():.2f}: arah M30/H1/H4, SL 3,5×ATR5 + TP adaptif rezim + kunci +0,1125×ATR5 setelah gerak 0,15×ATR5 + trailing + invalidasi HTF berbalik -0,35 (≥30 mnt) + time-exit 120 mnt (risiko ekor: 1 SL penuh menghapus banyak win kecil)"
                if EA_V2 else
                f"Winrate-75 {SYMBOL}: SL {W75_SL_ATR5:g}×ATR5 + TP {W75_TP_ATR5:g}×ATR5 + kunci profit +{W75_LOCK_ATR5:g}×ATR5 setelah gerak {W75_BE_TRIG_ATR5:g}×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus banyak win kecil)"),True),
       ("rsi",f"RSI {(r_live[-1] if r_live else 50):.1f} (candle berjalan MT5) ikut dianalisis — bukan penghalang entry",True),
