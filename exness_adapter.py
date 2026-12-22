@@ -561,6 +561,19 @@ def history_stats(all_rows):
     return stats
 
 
+def account_equity(balance, credit, floating):
+    """MT5 equity identity: balance + credit + floating P/L.
+
+    acc.equity from the account summary can lag the position book
+    around a close/open (22 Dec 2026 15:28 WIB: equity Rp3.291.881
+    published next to balance Rp3.363.168 + floating +Rp231.817,
+    a Rp303.104 gap on the web). Deriving equity from the same
+    balance/floating snapshot being published keeps the three
+    numbers mutually consistent in every frame.
+    """
+    return round((balance or 0) + (credit or 0) + (floating or 0), 2)
+
+
 def stale_status(prev, error, now_ms=None):
     """Last good MT5 snapshot, explicitly marked stale.
 
@@ -669,10 +682,11 @@ def write_status(c, result):
                                       * pd_["volume"] * pd_.get("contract_size", 100) * fx, 2)
                 pd_["price_current"] = cur
         floating = sum(pd_["profit"] for pd_ in pos_detail)
-        # Server equity is truth (includes swap/commission); only apply
-        # the tick-alignment delta on top of it.
-        server_floating = sum(p.profit for p in positions)
-        equity = acc.equity + (floating - server_floating)
+        # Equity from the published balance/credit/floating snapshot
+        # itself (see account_equity): acc.equity lags the book
+        # around close/open and made the web internally inconsistent.
+        equity = account_equity(acc.account.balance, acc.account.credit,
+                                floating)
         if leverage and fx:
             for pd_ in pos_detail:
                 pd_["margin"] = round(pd_["volume"] * pd_.get("contract_size", 100)

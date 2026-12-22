@@ -43,3 +43,15 @@ def test_web_labels_not_hardcoded_modal():
     assert "5000000" not in src
     assert "Floating vs balance" in src
     assert "semua riwayat" in src
+
+def test_account_equity_matches_balance_plus_floating():
+    # Live gap seen 22 Dec 2026 15:28 WIB around a close/open.
+    assert ea.account_equity(3363168.0, 0.0, 231817.0) == 3594985.0
+    assert ea.account_equity(3443752.0, 0.0, -46352.0) == 3397400.0
+    assert ea.account_equity(100.0, 5.0, -20.0) == 85.0
+    assert ea.account_equity(None, None, None) == 0.0
+
+def test_write_status_derives_equity_from_published_snapshot():
+    src = _read("exness_adapter.py")
+    assert "equity = account_equity(acc.account.balance" in src
+    assert "acc.equity + (floating - server_floating)" not in src
