@@ -507,7 +507,7 @@ def v2_levels(entry, d, atr5, regime):
     }
 
 def v2_signal(cs, m5, now_ts):
-    """EA v2 score on completed bars only (shadow/backtest basis).
+    """EA v2.1 multi-horizon score on completed bars only.
     Returns dict(side, score, detail, atr5) or None if data/model
     insufficient — caller must NOT fall back to the old vote."""
     if not EA_V2 or len(cs) < 300 or len(m5) < 30:
@@ -517,7 +517,7 @@ def v2_signal(cs, m5, now_ts):
         brain = ea_v2.Brain([tuple(c) for c in cs],
                             [tuple(c) for c in m5],
                             ea_v2.load_model(), indicator_vote)
-        score, detail = brain.score(len(cs) - 1)
+        score, detail = brain.score_smooth(len(cs) - 1)
         return {"side": "long" if score >= 0 else "short",
                 "score": round(score, 4), "detail": detail,
                 "atr5": brain.atr_at(now_ts)}
@@ -1126,12 +1126,14 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         elif now_ts - pos["opened"] >= pos.get("time_exit_sec", 60*60):
             close_position(st, events, px, "time", now_ts, pos)
         elif (pos.get("strategy") == "ea-pintar-v2"
-              and now_ts - pos["opened"] >= 600
+              and now_ts - pos["opened"] >= 300
               and d * (px - pos["entry"]) < 0):
-            # Early invalidation: score flipped hard against a losing
-            # position >=10m old -> exit now, not ride to full SL.
+            # Early invalidation v2.1: multi-horizon score flipped
+            # against a losing position >=5m old beyond -0.50 (the old
+            # -0.75 was practically unreachable) -> exit now, not ride
+            # to full SL.
             _v2 = v2_signal(cs, m5, now_ts)
-            if _v2 and "score" in _v2 and d * _v2["score"] < -0.75:
+            if _v2 and "score" in _v2 and d * _v2["score"] < -0.50:
                 close_position(st, events, px, "invalidasi", now_ts, pos)
         if any(p is pos for p in all_positions(st)) and arm_profit_lock(pos, px, px,
                                               armed_ts=now_ts):
@@ -1184,7 +1186,12 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     if EA_V2 and (not _v2 or "side" not in _v2):
         events.append(f"EA v2 sinyal tidak tersedia: "
                       f"{(_v2 or {}).get('error', 'data kurang')} — entry ditahan, tidak fallback voting lama")
-    entry_dir = (_v2["side"] if _v2 and "side" in _v2
+    # v2.1: entry only when smoothed sign stable 3 completed bars —
+    # a one-bar short-horizon flip no longer opens a position.
+    _v2_stable = bool(_v2 and _v2.get("detail", {}).get("stable"))
+    if EA_V2 and _v2 and "side" in _v2 and not _v2_stable and not all_positions(st):
+        events.append("EA v2.1 arah belum stabil 3 bar — entry ditahan sebentar")
+    entry_dir = (_v2["side"] if _v2 and "side" in _v2 and _v2_stable
                  else None if EA_V2 else ind_dir)
     while (next_entry_due(st, now_ts) and _opened_now < _margin_cap
            and entry_dir in ("long", "short") and bot_enabled()
@@ -1286,7 +1293,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                if EA_V2 and _v2 and "score" in _v2 else None),
         "profit_goal": PROFIT_GOAL, "profit_cap_pct": PROFIT_CAP_PCT, "indicators": st.get("_indicators", {}), "source": SOURCE,
         "currency": "IDR", "fx_usdidr": FX,
-        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "min_parallel_positions": MIN_PARALLEL_POSITIONS, "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": ("EA Pintar v2: 1 posisi, selalu open saat flat, arah skor konsensus+ridge; tanpa layer/paralel/bypass"
+        "risk_budget_idr": round(st["equity"]*RISK_PCT), "lot_setting": lot_setting(), "layers": sum(len(p.get("layers") or []) for p in all_positions(st)), "layer_max": LAYER_MAX, "positions_open": len(all_positions(st)), "min_parallel_positions": MIN_PARALLEL_POSITIONS, "next_entry_min_age_sec": NEXT_ENTRY_MIN_AGE_SEC, "bypass_10m_due": len(bypass_due_positions(st, now_ts)), "pending_next_entries": pending_next_entries(st), "next_entry_rule": ("EA Pintar v2.1: 1 posisi, selalu open saat flat + arah stabil 3 bar, skor multi-horizon 0/5/10/20m; tanpa layer/paralel/bypass"
                             if EA_V2 else
                             "metode tadi malam: 1 posisi saja, selalu open saat flat; tanpa layer/paralel/bypass"),
         "layer_rule": "layer dimatikan",
@@ -1305,11 +1312,11 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
       ("data",(f"Data {SYMBOL} segar (candle terakhir {_age_txt} lalu)"
                if market_fresh else
                f"Data {SYMBOL} BASI — candle terakhir {_age_txt} lalu (pasar tutup/feed berhenti); harga & indikator bukan live, entry ditahan"),market_fresh),
-      ("arah",(f"Arah EA Pintar v2: {entry_dir.upper()} skor {_v2['score']:.2f} (konsensus {_v2['detail']['consensus']:.2f}, ridge {_v2['detail']['ridge']:.3f}, rezim {_v2['detail']['regime']:.2f})"
+      ("arah",(f"Arah EA Pintar v2.1: {(_v2['side']).upper()} skor multi-horizon {_v2['score']:.2f} (mentah {_v2['detail'].get('raw_score', 0):.2f}, stabil {_v2['detail'].get('stable')}) (konsensus {_v2['detail']['consensus']:.2f}, ridge {_v2['detail']['ridge']:.3f}, rezim {_v2['detail']['regime']:.2f})"
                if EA_V2 and _v2 and "score" in _v2 else
                f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator"),True),
       ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} — tanpa gate minimum",True),
-      ("sltp",(f"EA Pintar v2 {SYMBOL} lot {lot_setting():.2f}: SL 3,5×ATR5 + TP adaptif rezim + kunci +0,1125×ATR5 setelah gerak 0,15×ATR5 + trailing + invalidasi dini + time-exit 120 mnt (risiko ekor: 1 SL penuh menghapus banyak win kecil)"
+      ("sltp",(f"EA Pintar v2.1 {SYMBOL} lot {lot_setting():.2f}: SL 3,5×ATR5 + TP adaptif rezim + kunci +0,1125×ATR5 setelah gerak 0,15×ATR5 + trailing + invalidasi skor berbalik -0,50 (≥5 mnt) + time-exit 120 mnt (risiko ekor: 1 SL penuh menghapus banyak win kecil)"
                if EA_V2 else
                f"Winrate-75 {SYMBOL}: SL {W75_SL_ATR5:g}×ATR5 + TP {W75_TP_ATR5:g}×ATR5 + kunci profit +{W75_LOCK_ATR5:g}×ATR5 setelah gerak {W75_BE_TRIG_ATR5:g}×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus banyak win kecil)"),True),
       ("rsi",f"RSI {(r_live[-1] if r_live else 50):.1f} (candle berjalan MT5) ikut dianalisis — bukan penghalang entry",True),

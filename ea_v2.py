@@ -10,14 +10,29 @@ synthetic stress tests: v2 beat old EA in 17/17 real-data conditions but
 absolute edge unproven (realistic intrabar PF ~1.04, optimistic 1.42).
 Exit levels live in bot.py v2_levels(): SL 3.5xATR5, TP 4.5xATR5 scaled
 by regime, trig 0.15 -> lock +0.1125xATR5, trailing 0.55->0.25xATR5,
-early invalidation >=10m, time-exit 120m. Score uses completed bars only,
-matching shadow/backtest. vote_fn injected to avoid circular import.
+time-exit 120m. Score uses completed bars only. vote_fn injected to
+avoid circular import.
+
+v2.1 (Junes 22 Dec 2026 19:41 WIB "Coba perbaiki" — short-horizon
+signal flipped against the open BUY before TP, score +0.165 at entry
+to -0.561 while invalidation threshold -0.75 never fired):
+- Multi-horizon score: weighted lags 0/5/10/20 bars (0.4/0.3/0.2/0.1)
+  instead of the last bar only. Backtest 100k M1 bars: sign flips
+  4.81% -> 3.34% of bars; expectancy unchanged (0.232 vs 0.235 pt).
+- Entry only when the smoothed sign is stable for 3 completed bars
+  (brief confirmation, still always-open once stable).
+- Early invalidation threshold 0.75 -> 0.50 and age 10m -> 5m: 0.75
+  was practically unreachable (|score| p99 = 0.73 in backtest), so a
+  flipped losing position rode to full SL. Lot/SL/TP/lock unchanged.
 """
 import bisect, json, math, os
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 MODEL = os.path.join(BASE, 'ea_v2_model.json')
-SLM, TPM, TRIG, LOCK, HOLD_MIN, INV_BARS, INV_THR = 3.5, 4.5, 0.15, 0.1125, 120, 10, 0.75
+SLM, TPM, TRIG, LOCK, HOLD_MIN, INV_BARS, INV_THR = 3.5, 4.5, 0.15, 0.1125, 120, 5, 0.50
+SMOOTH_LAGS = (0, 5, 10, 20)
+SMOOTH_WEIGHTS = (0.4, 0.3, 0.2, 0.1)
+PERSIST_BARS = 3
 
 
 def load_model():
@@ -202,3 +217,33 @@ class Brain:
         return score, detail
 
 
+
+    def score_smooth(self, i):
+        """v2.1 multi-horizon score at completed bar i.
+
+        Weighted lags 0/5/10/20 bars so one short-horizon bar cannot
+        flip the direction alone. Returns (score, detail); detail adds
+        raw_score (last bar), lag_scores, and stable = smoothed sign
+        identical for the last PERSIST_BARS completed bars."""
+        raw, detail = self.score(i)
+        lags = {}
+        smoothed = 0.0
+        for lag, w in zip(SMOOTH_LAGS, SMOOTH_WEIGHTS):
+            s = raw if lag == 0 else self.score(max(i - lag, 0))[0]
+            lags[str(lag)] = round(s, 4)
+            smoothed += w * s
+        # Stability of the smoothed sign over recent completed bars.
+        signs = []
+        for k in range(PERSIST_BARS):
+            j = i - k
+            if j < 0:
+                break
+            s = sum(w * self.score(max(j - lag, 0))[0]
+                    for lag, w in zip(SMOOTH_LAGS, SMOOTH_WEIGHTS))
+            signs.append(sgn(s))
+        detail = dict(detail)
+        detail['raw_score'] = round(raw, 4)
+        detail['lag_scores'] = lags
+        detail['stable'] = bool(signs) and len(set(signs)) == 1 and signs[0] != 0
+        detail['version'] = 'v2.1'
+        return smoothed, detail
