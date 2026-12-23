@@ -79,7 +79,7 @@ RISK_PCT = 0.005
 HALT_PCT = 0.10  # snapshot label only; no longer blocks always-open demo entry
 PROFIT_GOAL = "maximize"  # Junes 18 Dec 2026: profit sebanyak-banyaknya
 PROFIT_CAP_PCT = None     # no 20-50% (or any %) profit cap / profit halt
-SL_COOLDOWN_SEC = 0  # always-open: no waiting after SL
+SL_COOLDOWN_SEC = 20*60  # selective ketat: cooldown 20m after a loss close
 TIME_EXIT_SEC = 10*60*60  # winrate-75 config: 10h time-exit (backtest TE600m)
 # Exact 21 Dec 2026 23:39 WIB distances in ATR(5m) units:
 # gold SL2/TP0.75/trig0.40/lock0.25 (lock lambat, Junes 23 Dec 2026);
@@ -125,14 +125,21 @@ RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 # EA Pintar v2 live demo (Junes ACC 22 Dec 2026 17:30 WIB): gold new
 # entries only; open legacy position keeps its stored levels. BTC off.
 # Selective entry (Junes 23 Dec 2026 16:36 WIB "Coba jangan selalu
-# open posisi" -> "Selective entry"): gold base entry only when
-# |vote16| >= 8, M5 trend not against direction, and price not at
-# 60m range extreme (long pos60<=0.85, short pos60>=0.15 anti-chase).
+# open posisi" -> "Selective entry"; tightened 18:35 WIB
+# "Perketat selective" after a flip entry 7s after a loss close):
+# gold base entry only when |vote16| >= 8, M5 trend not against
+# direction, price not chasing (long pos60<=0.70, short >=0.30),
+# 60m move already <=2xATR5 in entry direction, the full gate has
+# passed continuously for 4 minutes in the same direction, and
+# 20 minutes have passed since the last loss close (SL/flip).
 # Flat waits; open position keeps levels. In-sample 119 trades:
 # combo n=33 PF1.64 vs all PF0.91 (not proven).
 SELECTIVE_ENTRY = True
 SELECTIVE_VOTE_MIN = 8
-SELECTIVE_POS60_MAX = 0.85
+SELECTIVE_POS60_MAX = 0.70
+SELECTIVE_RET60_MAX_ATR5 = 2.0
+SELECTIVE_STABLE_SEC = 4*60
+SELECTIVE_COOLDOWN_SEC = SL_COOLDOWN_SEC
 EA_V2 = False  # off: exact 21 Dec 23:39 voting method restored
 PAYOFF21 = False  # off: Junes chose the 23:39 voting method instead
 
@@ -667,8 +674,14 @@ def layer_lot(pos):
     base = float(pos.get("units") or 0) / float(pos.get("contract_size") or CONTRACT)
     return max(0.01, int(base * LAYER_LOT_FRAC * 100 + 1e-9) / 100)
 
-def selective_entry_ok(cs, side, score, trend):
-    """Gold selective-entry gate. Returns (ok, reason, pos60)."""
+def selective_entry_ok(cs, side, score, trend, st=None, now_ts=None,
+                       atr5=None, update=True):
+    """Gold selective-entry gate. Returns (ok, reason, pos60).
+
+    With st+now_ts (live/replay entry paths) also enforces the
+    20m post-loss cooldown and 4m continuous-signal stability;
+    stability only accumulates while flat, so a signal that built
+    up against an open position cannot flip-enter instantly."""
     if not SELECTIVE_ENTRY or SYMBOL != "XAUUSDm":
         return True, "selective off", None
     if side not in ("long", "short"):
@@ -678,14 +691,59 @@ def selective_entry_ok(cs, side, score, trend):
     hi = max((c[2] for c in seg), default=0); lo = min((c[3] for c in seg), default=0)
     px = cs[-1][4] if cs else 0
     pos60 = (px - lo) / (hi - lo) if hi > lo else 0.5
+    base_fail = None
     if score * d < SELECTIVE_VOTE_MIN:
-        return False, f"vote {score:+d} belum >= {SELECTIVE_VOTE_MIN} searah", pos60
-    if trend == ("down" if d > 0 else "up"):
-        return False, f"tren M5 {trend} melawan {side}", pos60
-    if d > 0 and pos60 > SELECTIVE_POS60_MAX:
-        return False, f"chase puncak range pos60 {pos60:.2f}", pos60
-    if d < 0 and pos60 < 1 - SELECTIVE_POS60_MAX:
-        return False, f"chase dasar range pos60 {pos60:.2f}", pos60
+        base_fail = f"vote {score:+d} belum >= {SELECTIVE_VOTE_MIN} searah"
+    elif trend == ("down" if d > 0 else "up"):
+        base_fail = f"tren M5 {trend} melawan {side}"
+    elif d > 0 and pos60 > SELECTIVE_POS60_MAX + 1e-9:
+        base_fail = f"chase puncak range pos60 {pos60:.2f} > {SELECTIVE_POS60_MAX:.2f}"
+    elif d < 0 and pos60 < 1 - SELECTIVE_POS60_MAX - 1e-9:
+        base_fail = f"chase dasar range pos60 {pos60:.2f} < {1 - SELECTIVE_POS60_MAX:.2f}"
+    elif atr5 and atr5 > 0 and len(cs) > 60:
+        ret60 = d * (px - cs[-61][4]) / atr5
+        if ret60 > SELECTIVE_RET60_MAX_ATR5:
+            base_fail = (f"gerak 60m sudah {ret60:.1f}xATR5 searah "
+                         f"(maks {SELECTIVE_RET60_MAX_ATR5:g}x) — chase")
+    if st is None or now_ts is None:
+        return (base_fail is None), (base_fail or "selective lolos"), pos60
+    if base_fail:
+        if update:
+            st.pop("selective_stable", None)
+        return False, base_fail, pos60
+    # Cooldown: canonical key set on loss close (bot + adapter);
+    # derive from last base trade if state predates the gate.
+    cooldown_until = float(st.get("cooldown_until") or 0)
+    if not cooldown_until:
+        for tr in reversed(st.get("trades") or []):
+            if "layers" in tr and tr.get("closed"):
+                try:
+                    closed_ts = datetime.fromisoformat(tr["closed"]).timestamp()
+                except Exception:
+                    break
+                if float(tr.get("pnl") or 0) < 0:
+                    cooldown_until = closed_ts + SELECTIVE_COOLDOWN_SEC
+                    st["cooldown_until"] = cooldown_until
+                break
+    # Stability tracking (flat only; a >2m observation gap resets,
+    # continuity cannot be proven across downtime).
+    stable_for = 0
+    if update and not all_positions(st):
+        cur = st.get("selective_stable") or {}
+        if cur.get("side") != side or now_ts - float(cur.get("last") or 0) > 120:
+            cur = {"side": side, "since": now_ts, "last": now_ts}
+        else:
+            cur["last"] = now_ts
+        st["selective_stable"] = cur
+        stable_for = now_ts - float(cur["since"])
+    elif update:
+        st.pop("selective_stable", None)
+    if now_ts < cooldown_until:
+        return False, (f"cooldown sesudah loss "
+                       f"{int(cooldown_until - now_ts) // 60 + 1} mnt lagi"), pos60
+    if stable_for < SELECTIVE_STABLE_SEC:
+        return False, (f"sinyal stabil {int(stable_for)}/{SELECTIVE_STABLE_SEC} dtk "
+                       f"({side})"), pos60
     return True, "selective lolos", pos60
 
 def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
@@ -898,7 +956,7 @@ def make_position(side, entry, atr5, vote_score, opened_ts, v2=None, payoff=None
             "entry_id": f"{int(opened_ts)}-{side}"}
     if not payoff and not v2:
         pos.update({"strategy": "selective-voting16",
-                    "alasan": "SELECTIVE Junes 23 Des: vote16>=8 searah + tren M5 tidak melawan + anti-chase pos60; SL2xATR5 TP0,75xATR5 lock lambat +0,25 setelah 0,40 layer maks1/10mnt"})
+                    "alasan": "SELECTIVE KETAT Junes 23 Des: vote16>=8 + tren M5 tidak melawan + pos60 0,30-0,70 + ret60<=2xATR5 + stabil 4mnt + cooldown 20mnt sesudah loss; SL2xATR5 TP0,75xATR5 lock lambat +0,25 setelah 0,40 layer maks1/10mnt"})
     if payoff:
         pos.update({"strategy": "payoff-21des",
                     "alasan": f"metode 21 Des M15 {payoff['regime']} SL2xATR5 TP2R BE+1R"})
@@ -1041,7 +1099,10 @@ def close_position(st, events, exit_px, reason, when_ts, pos=None):
                                        and pos.get("be") else reason),
                          "pnl": round(pnl, 2),
                          "closed": datetime.fromtimestamp(when_ts, timezone.utc).isoformat()})
-    st["cooldown_until"] = when_ts + SL_COOLDOWN_SEC if reason == "SL" else 0
+    # Selective ketat: any loss close (SL/flip/time) cools down 20m;
+    # a profit-lock/TP win does not.
+    st["cooldown_until"] = when_ts + SELECTIVE_COOLDOWN_SEC if pnl < 0 else 0
+    st.pop("selective_stable", None)
     # Revert: no replacement queue; flat alone reopens (same cycle).
     st["pending_next_entries"] = 0
     events.append(f"closed {pos['side']} {reason} pnl {pnl:+.2f}")
@@ -1063,19 +1124,6 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     BTC vote -14 completed-only vs -8 with the forming bar)."""
     closes = [c[4] for c in cs]
     e20 = ema(closes, 20); r = rsi(closes); a = atr(cs)
-    if st.get("cooldown_until", 0) > now_ts + SL_COOLDOWN_SEC:
-        # State written before the gate was loosened may carry the old
-        # old longer SL cooldown; cap it at last SL close + cooldown.
-        cap = now_ts + SL_COOLDOWN_SEC
-        for tr in reversed(st.get("trades", [])):
-            if tr.get("reason") == "SL" and tr.get("closed"):
-                try:
-                    cap = datetime.fromisoformat(tr["closed"]).timestamp() + SL_COOLDOWN_SEC
-                except Exception:
-                    pass
-                break
-        st["cooldown_until"] = min(st["cooldown_until"], cap)
-    st["cooldown_until"] = 0
     events = []; signal = "none"
     if st["last_bar"]:
         todo = [i for i, c in enumerate(cs) if c[0] > st["last_bar"]]
@@ -1162,7 +1210,10 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         # or parallel-floor top-up opens ONLY in live block (live
         # bid/ask+vote), never backdated to a replayed bar close.
         # In-loop replay entry is the flat case only.
-        _sel_ok, _sel_why, _sel_pos60 = selective_entry_ok(cs[:i+1], sig, _vs, trend)
+        _sel_ok, _sel_why, _sel_pos60 = selective_entry_ok(
+            cs[:i+1], sig, _vs, trend, st=st, now_ts=bar_end,
+            atr5=atr5_of([c for c in m5 if c[0] <= t], a[i]),
+            update=(sig != "none" and next_entry_due(st, bar_end) and i >= 60))
         if (sig != "none" and _sel_ok and not EA_V2 and not PAYOFF21 and next_entry_due(st, bar_end)
                 and not all_positions(st)
                 and pending_next_entries(st) == 0
@@ -1284,7 +1335,9 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     if EA_V2 and _v2 and "side" in _v2 and not _v2_stable and not all_positions(st):
         events.append("EA v3 HTF vs timing M5 belum searah — entry ditahan sebentar")
     _live_trend = trend_at(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat"
-    _sel_ok, _sel_why, _sel_pos60 = selective_entry_ok(live_cs, ind_dir, ind_score, _live_trend)
+    _sel_ok, _sel_why, _sel_pos60 = selective_entry_ok(
+        live_cs, ind_dir, ind_score, _live_trend, st=st, now_ts=now_ts,
+        atr5=atr5_of(live_m5, a_live[-1]) if a_live else None)
     st["_selective"] = {"ok": _sel_ok, "reason": _sel_why, "pos60": _sel_pos60,
                         "vote": ind_score, "trend": _live_trend, "dir": ind_dir}
     if SELECTIVE_ENTRY and not EA_V2 and not PAYOFF21 and not all_positions(st) and not _sel_ok:
@@ -1401,7 +1454,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                             if PAYOFF21 else
                             "EA Pintar v3 HTF: 1 posisi, selalu open saat flat, arah 60% M30/H1/H4 + 40% timing M5; tanpa layer/paralel/bypass"
                             if EA_V2 else
-                            "SELECTIVE entry Junes 23 Des: emas lot 0,10, voting16 |vote|>=8 + tren M5 tidak melawan + anti-chase pos60 0,15-0,85, flat menunggu; SL2/TP0,75 ATR5, lock+0,25 setelah 0,40, time-exit 10 jam"),
+                            "SELECTIVE KETAT Junes 23 Des: emas lot 0,10, voting16 |vote|>=8 + tren M5 tidak melawan + pos60 0,30-0,70 + ret60 maks 2xATR5 + sinyal stabil 4 mnt + cooldown 20 mnt sesudah loss, flat menunggu; SL2/TP0,75 ATR5, lock+0,25 setelah 0,40, time-exit 10 jam"),
         "layer_rule": "layer maks 1 leg lot 0,05 sesudah floating >=10 menit; selective: vote>=4 searah + tren M5 tidak melawan (profit tetap tren searah)",
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
@@ -1437,7 +1490,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
       ("posisi",("%d posisi terbuka — tunggu tutup (SL/TP/lock/time-exit), lalu selective entry"
                  % len(all_positions(st))) if all_positions(st) else "Flat — menunggu selective entry lolos",True),
       ("layer",f"Layer maks {LAYER_MAX} leg setengah lot sesudah floating >=10 menit — sekarang {sn['layers']} layer terbuka",True),
-      ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
+      ("kuota",f"Entry hari ini {st['entries_today']} — cooldown 20 mnt sesudah loss, sinyal stabil 4 mnt",True),
       ("tujuan","Tujuan: profit sebanyak-banyaknya — tanpa cap/halt 20–50%",True),
     ]
     sn["reasons"]=[{"k":k,"label":l,"ok":bool(o)} for k,l,o in reasons]

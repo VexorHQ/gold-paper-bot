@@ -1,3 +1,4 @@
+import os,sys; sys.path.insert(0,os.path.join(os.path.dirname(__file__),'..'))
 import bot
 
 def cs(px):
@@ -16,3 +17,52 @@ def test_chase_blocked():
 def test_pass():
     assert bot.selective_entry_ok(cs(100),'long',8,'flat')[0]
     assert bot.selective_entry_ok(cs(100),'short',-10,'down')[0]
+
+def test_pos60_tightened():
+    assert bot.selective_entry_ok(cs(104),'long',12,'up')[0]      # pos60 0.70 boundary
+    assert not bot.selective_entry_ok(cs(105),'long',12,'up')[0]  # 0.75 chase (old 0.85 allowed)
+    assert bot.selective_entry_ok(cs(96),'short',-12,'down')[0]   # pos60 0.30 boundary
+    assert not bot.selective_entry_ok(cs(95),'short',-12,'down')[0]
+
+def test_ret60_chase_blocked():
+    rows=[(i*60,100,115,85,100) for i in range(60)]
+    rows.append((60*60,105,115,85,105))  # +5 in 60m, atr5=2 -> 2.5xATR5, pos60 0.67
+    ok,why,_=bot.selective_entry_ok(rows,'long',12,'up',atr5=2.0)
+    assert not ok and '60m' in why
+    rows[-1]=(60*60,103,115,85,103)      # +3 -> 1.5xATR5, pos60 0.60 -> lolos
+    assert bot.selective_entry_ok(rows,'long',12,'up',atr5=2.0)[0]
+
+def test_cooldown_and_stable():
+    st={'positions':[],'position':None,'trades':[],'cooldown_until':2000}
+    ok,why,_=bot.selective_entry_ok(cs(100),'long',12,'up',st=st,now_ts=1500)
+    assert not ok and 'cooldown' in why
+    # stability accumulates during cooldown, entry at cooldown end if stable>=4m
+    bot.selective_entry_ok(cs(100),'long',12,'up',st=st,now_ts=1620)
+    bot.selective_entry_ok(cs(100),'long',12,'up',st=st,now_ts=1740)
+    bot.selective_entry_ok(cs(100),'long',12,'up',st=st,now_ts=1860)
+    bot.selective_entry_ok(cs(100),'long',12,'up',st=st,now_ts=1980)
+    ok,why,_=bot.selective_entry_ok(cs(100),'long',12,'up',st=st,now_ts=2000)
+    assert ok, why
+
+def test_stable_required_and_flip_resets():
+    st={'positions':[],'position':None,'trades':[]}
+    ok,why,_=bot.selective_entry_ok(cs(100),'long',12,'up',st=st,now_ts=1000)
+    assert not ok and 'stabil' in why
+    bot.selective_entry_ok(cs(100),'long',12,'up',st=st,now_ts=1120)
+    ok,why,_=bot.selective_entry_ok(cs(100),'long',12,'up',st=st,now_ts=1239)
+    assert not ok and 'stabil' in why
+    assert bot.selective_entry_ok(cs(100),'long',12,'up',st=st,now_ts=1240)[0]
+    # flip direction restarts stability from zero
+    ok,why,_=bot.selective_entry_ok(cs(100),'short',-12,'down',st=st,now_ts=1300)
+    assert not ok and 'stabil 0/' in why
+    # weak vote clears stability
+    bot.selective_entry_ok(cs(100),'short',-4,'down',st=st,now_ts=1360)
+    assert 'selective_stable' not in st
+
+def test_cooldown_derived_from_last_loss_trade():
+    from datetime import datetime, timezone
+    closed=datetime.fromtimestamp(1000,timezone.utc).isoformat()
+    st={'positions':[],'position':None,
+        'trades':[{'layers':[],'pnl':-5000,'closed':closed,'reason':'MT5-closed'}]}
+    ok,why,_=bot.selective_entry_ok(cs(100),'long',12,'up',st=st,now_ts=1100)
+    assert not ok and 'cooldown' in why

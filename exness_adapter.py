@@ -1297,6 +1297,11 @@ def sync(c, symbol=None, state_file=None, prefix="GS-"):
             # market-closed the profit): queue one replacement,
             # same as a paper-side hit in bot.close_position.
             queue_replacement_for_base_close(st, reason)
+            # Selective ketat (Junes 23 Des): loss close on MT5
+            # (SL/flip sync) starts the same 20m entry cooldown
+            # bot.close_position sets paper-side; win clears it.
+            st["cooldown_until"] = closed_ts + 20*60 if pnl < 0 else 0
+            st.pop("selective_stable", None)
             papers = [pp for pp in papers if pp is not pos]
             closed_any = True
             events.append(
