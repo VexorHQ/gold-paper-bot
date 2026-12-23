@@ -50,30 +50,32 @@ class LayerGate(unittest.TestCase):
         # margin gate
         self.assertFalse(bot.layer_allowed(p, 104.0, "long", 6, "up", 600, False)[0])
 
-    def test_stuck_path_10m_any_trend(self):
+    def test_stuck_path_10m_selective(self):
         p = pos(opened=0)  # adverse, lock not armed
-        self.assertFalse(bot.layer_allowed(p, 97.0, "short", -8, "down", 599, True)[0])
-        ok, why = bot.layer_allowed(p, 97.0, "short", -8, "down", 600, True)
+        self.assertFalse(bot.layer_allowed(p, 97.0, "long", 8, "up", 599, True)[0])
+        # selective: counter-signal stuck layer blocked
+        self.assertFalse(bot.layer_allowed(p, 97.0, "short", -8, "down", 600, True)[0])
+        ok, why = bot.layer_allowed(p, 97.0, "long", 8, "flat", 600, True)
         self.assertEqual((ok, why), (True, "stuck10m"))
         # hugging base SL (<0.25 ATR5 away): skip
-        self.assertFalse(bot.layer_allowed(p, 82.0, "short", -8, "down", 600, True)[0])
+        self.assertFalse(bot.layer_allowed(p, 82.0, "long", 8, "up", 600, True)[0])
 
     def test_gap_and_lifetime_max_five(self):
         p = pos(opened=0)
         st = st_of(p)
-        ev = bot.maybe_add_layer(st, 97.0, "short", -8, "down", 600, True)
+        ev = bot.maybe_add_layer(st, 97.0, "long", 8, "up", 600, True)
         self.assertIn("layer 1/5", ev)
         # second layer blocked by 10m gap, allowed after it
-        self.assertIsNone(bot.maybe_add_layer(st, 97.0, "short", -8, "down", 1199, True))
-        ev = bot.maybe_add_layer(st, 97.0, "short", -8, "down", 1200, True)
+        self.assertIsNone(bot.maybe_add_layer(st, 97.0, "long", 8, "up", 1199, True))
+        ev = bot.maybe_add_layer(st, 97.0, "long", 8, "up", 1200, True)
         self.assertIn("layer 2/5", ev)
         for t, n in ((1800, 3), (2400, 4), (3000, 5)):
-            ev = bot.maybe_add_layer(st, 97.0, "short", -8, "down", t, True)
+            ev = bot.maybe_add_layer(st, 97.0, "long", 8, "up", t, True)
             self.assertIn(f"layer {n}/5", ev)
         self.assertEqual([l["layer"] for l in p["layers"]], [1, 2, 3, 4, 5])
         self.assertEqual([l["lot"] for l in p["layers"]], [0.05] * 5)
         # sixth never, however long it floats
-        self.assertIsNone(bot.maybe_add_layer(st, 97.0, "short", -8, "down", 99999, True))
+        self.assertIsNone(bot.maybe_add_layer(st, 97.0, "long", 8, "up", 99999, True))
         # layer SL/TP: stuck -> base SL / base TP, own fields present
         for l in p["layers"]:
             self.assertEqual((l["sl"], l["tp"]), (80.0, 107.5))
@@ -92,7 +94,7 @@ class LayerGate(unittest.TestCase):
         a, b = pos(opened=0), pos(opened=60, entry_id="60-long",
                                   opened_iso="2026-12-22T00:01:00+00:00")
         st = st_of(a, b)
-        bot.maybe_add_layer(st, 97.0, "short", -8, "down", 3600, True)
+        bot.maybe_add_layer(st, 97.0, "long", 8, "up", 3600, True)
         self.assertEqual(len(a["layers"]), 1)
         self.assertEqual(len(b["layers"]), 0)  # next cycle, not burst
 
@@ -102,21 +104,21 @@ class LayerGate(unittest.TestCase):
                                    "sl": 90.0, "tp": 103.5, "units": 5.0}])
         del p["layers_opened"]  # legacy state has no counter
         st = st_of(p)
-        ev = bot.maybe_add_layer(st, 97.0, "short", -8, "down", 3600, True)
+        ev = bot.maybe_add_layer(st, 97.0, "long", 8, "up", 3600, True)
         self.assertIn("layer 2/5", ev)  # legacy layer counts toward max 5
 
     def test_layer_exit_no_replacement_no_refill(self):
         p = pos(opened=0)
         st = st_of(p)
         for t in (600, 1200, 1800, 2400, 3000):
-            bot.maybe_add_layer(st, 97.0, "short", -8, "down", t, True)
+            bot.maybe_add_layer(st, 97.0, "long", 8, "up", t, True)
         leg = p["layers"][0]
         bot.close_layer_leg(st, [], p, leg, 90.0, "SL", 3600)
         self.assertEqual(len(p["layers"]), 4)          # base stays open
         self.assertEqual(bot.pending_next_entries(st), 0)  # no replacement
         self.assertEqual(st["trades"][0]["reason"], "layer 1 SL")
         # quota spent: exited layer is not refilled
-        self.assertIsNone(bot.maybe_add_layer(st, 97.0, "short", -8, "down", 99999, True))
+        self.assertIsNone(bot.maybe_add_layer(st, 97.0, "long", 8, "up", 99999, True))
 
 class LayerAdapterTags(unittest.TestCase):
     def test_unique_tags_l1_l2(self):
@@ -169,11 +171,10 @@ class LayerProcessSameCycle(unittest.TestCase):
         old = pos(age=601, bypass_10m_done=False)
         st, events = self._run([old], price=97.0)
         self.assertEqual(len(st["positions"]), 1)  # no bypass entry
-        self.assertEqual(len(old["layers"]), 1)    # stuck layer opens
-        self.assertEqual(old["layers"][0]["lot"], 0.05)
+        self.assertEqual(len(old["layers"]), 0)    # selective blocks weak-vote stuck layer
         self.assertEqual(st["snapshot"]["layer_max"], 1)
-        self.assertEqual(st["snapshot"]["layers"], 1)
-        self.assertEqual(st["snapshot"]["strategy"], "voting-21des-2339")
+        self.assertEqual(st["snapshot"]["layers"], 0)
+        self.assertEqual(st["snapshot"]["strategy"], "selective-voting16")
 
     def test_layer_sl_exit_live_base_stays_no_replacement(self):
         leg = {"side": "long", "layer": 1, "age": 3600, "entry": 98.0,

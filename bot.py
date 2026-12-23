@@ -124,6 +124,15 @@ LAYER_SL_MIN_DIST_ATR5 = 0.25
 RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 # EA Pintar v2 live demo (Junes ACC 22 Dec 2026 17:30 WIB): gold new
 # entries only; open legacy position keeps its stored levels. BTC off.
+# Selective entry (Junes 23 Dec 2026 16:36 WIB "Coba jangan selalu
+# open posisi" -> "Selective entry"): gold base entry only when
+# |vote16| >= 8, M5 trend not against direction, and price not at
+# 60m range extreme (long pos60<=0.85, short pos60>=0.15 anti-chase).
+# Flat waits; open position keeps levels. In-sample 119 trades:
+# combo n=33 PF1.64 vs all PF0.91 (not proven).
+SELECTIVE_ENTRY = True
+SELECTIVE_VOTE_MIN = 8
+SELECTIVE_POS60_MAX = 0.85
 EA_V2 = False  # off: exact 21 Dec 23:39 voting method restored
 PAYOFF21 = False  # off: Junes chose the 23:39 voting method instead
 
@@ -658,6 +667,27 @@ def layer_lot(pos):
     base = float(pos.get("units") or 0) / float(pos.get("contract_size") or CONTRACT)
     return max(0.01, int(base * LAYER_LOT_FRAC * 100 + 1e-9) / 100)
 
+def selective_entry_ok(cs, side, score, trend):
+    """Gold selective-entry gate. Returns (ok, reason, pos60)."""
+    if not SELECTIVE_ENTRY or SYMBOL != "XAUUSDm":
+        return True, "selective off", None
+    if side not in ("long", "short"):
+        return False, "arah belum ada", None
+    d = 1 if side == "long" else -1
+    seg = cs[-60:] if cs else []
+    hi = max((c[2] for c in seg), default=0); lo = min((c[3] for c in seg), default=0)
+    px = cs[-1][4] if cs else 0
+    pos60 = (px - lo) / (hi - lo) if hi > lo else 0.5
+    if score * d < SELECTIVE_VOTE_MIN:
+        return False, f"vote {score:+d} belum >= {SELECTIVE_VOTE_MIN} searah", pos60
+    if trend == ("down" if d > 0 else "up"):
+        return False, f"tren M5 {trend} melawan {side}", pos60
+    if d > 0 and pos60 > SELECTIVE_POS60_MAX:
+        return False, f"chase puncak range pos60 {pos60:.2f}", pos60
+    if d < 0 and pos60 < 1 - SELECTIVE_POS60_MAX:
+        return False, f"chase dasar range pos60 {pos60:.2f}", pos60
+    return True, "selective lolos", pos60
+
 def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
                   margin_free_ok):
     """Layer gate for one position. Returns (ok, reason) with
@@ -702,6 +732,12 @@ def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
         if (price - lock_px) * d < max(0.35, 0.12 * atr5):
             return False, "SL layer terlalu dekat harga"
         return True, "profit"
+    # Selective: stuck layer must not add against current signal.
+    if SELECTIVE_ENTRY and SYMBOL == "XAUUSDm":
+        if ind_dir != pos["side"] or ind_score * d < LAYER_VOTE_MIN:
+            return False, "selective: vote layer tidak searah/kuat"
+        if trend == ("down" if d > 0 else "up"):
+            return False, "selective: tren M5 melawan layer"
     # Stuck path: floating >=10m without (enough) favourable move —
     # layer at the base SL level so risk stays bounded; skip if
     # price is already hugging that SL (instant stop-out).
@@ -717,7 +753,7 @@ def maybe_add_layer(st, price, ind_dir, ind_score, trend, now_ts,
     Returns an event string or None."""
     for pos in sorted(all_positions(st),
                       key=lambda p: float(p.get("opened") or 0)):
-        if pos.get("strategy") not in (None, "voting-21des-2339"):
+        if pos.get("strategy") not in (None, "voting-21des-2339", "selective-voting16"):
             continue  # legacy position keeps its own method/levels
         lot = layer_lot(pos)
         margin_ok = (margin_ok_for_lot(lot)
@@ -861,8 +897,8 @@ def make_position(side, entry, atr5, vote_score, opened_ts, v2=None, payoff=None
                 opened_ts, timezone.utc).isoformat(),
             "entry_id": f"{int(opened_ts)}-{side}"}
     if not payoff and not v2:
-        pos.update({"strategy": "voting-21des-2339",
-                    "alasan": "metode 21 Des 23:39 voting16 SL2xATR5 TP0,75xATR5 lock lambat +0,25 setelah 0,40 (Junes 23 Des) layer maks1/10mnt"})
+        pos.update({"strategy": "selective-voting16",
+                    "alasan": "SELECTIVE Junes 23 Des: vote16>=8 searah + tren M5 tidak melawan + anti-chase pos60; SL2xATR5 TP0,75xATR5 lock lambat +0,25 setelah 0,40 layer maks1/10mnt"})
     if payoff:
         pos.update({"strategy": "payoff-21des",
                     "alasan": f"metode 21 Des M15 {payoff['regime']} SL2xATR5 TP2R BE+1R"})
@@ -1126,7 +1162,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         # or parallel-floor top-up opens ONLY in live block (live
         # bid/ask+vote), never backdated to a replayed bar close.
         # In-loop replay entry is the flat case only.
-        if (sig != "none" and not EA_V2 and not PAYOFF21 and next_entry_due(st, bar_end)
+        _sel_ok, _sel_why, _sel_pos60 = selective_entry_ok(cs[:i+1], sig, _vs, trend)
+        if (sig != "none" and _sel_ok and not EA_V2 and not PAYOFF21 and next_entry_due(st, bar_end)
                 and not all_positions(st)
                 and pending_next_entries(st) == 0
                 and not bypass_due_positions(st, bar_end)
@@ -1246,10 +1283,16 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     _v2_stable = bool(_v2 and _v2.get("detail", {}).get("stable"))
     if EA_V2 and _v2 and "side" in _v2 and not _v2_stable and not all_positions(st):
         events.append("EA v3 HTF vs timing M5 belum searah — entry ditahan sebentar")
+    _live_trend = trend_at(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat"
+    _sel_ok, _sel_why, _sel_pos60 = selective_entry_ok(live_cs, ind_dir, ind_score, _live_trend)
+    st["_selective"] = {"ok": _sel_ok, "reason": _sel_why, "pos60": _sel_pos60,
+                        "vote": ind_score, "trend": _live_trend, "dir": ind_dir}
+    if SELECTIVE_ENTRY and not EA_V2 and not PAYOFF21 and not all_positions(st) and not _sel_ok:
+        events.append(f"selective entry ditahan: {_sel_why}")
     entry_dir = (_pay["side"] if PAYOFF21 and _pay else
                  _v2["side"] if _v2 and "side" in _v2 and _v2_stable
                  else None if EA_V2 or PAYOFF21 else ind_dir)
-    while (next_entry_due(st, now_ts) and _opened_now < _margin_cap
+    while (next_entry_due(st, now_ts) and _sel_ok and _opened_now < _margin_cap
            and entry_dir in ("long", "short") and bot_enabled()
            and pair_enabled() and fresh and margin_ok(price)
            and a_live[-1] > 0 and SOURCE.startswith("Exness")
@@ -1346,7 +1389,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                         {"sl": 3.5, "tp": 4.5, "be_trig": 0.15, "lock": 0.1125}
                         if EA_V2 else
                         {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5}),
-        "strategy": "payoff-21des" if PAYOFF21 else "ea-pintar-v3" if EA_V2 else "voting-21des-2339",
+        "strategy": "payoff-21des" if PAYOFF21 else "ea-pintar-v3" if EA_V2 else "selective-voting16",
+        "selective": st.get("_selective"),
         "v2": ({"score": _pay["score"], "side": _pay["side"], "regime": _pay["regime"]}
                if PAYOFF21 and _pay else
                {"score": _v2["score"], "side": _v2["side"], **_v2["detail"]}
@@ -1357,8 +1401,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                             if PAYOFF21 else
                             "EA Pintar v3 HTF: 1 posisi, selalu open saat flat, arah 60% M30/H1/H4 + 40% timing M5; tanpa layer/paralel/bypass"
                             if EA_V2 else
-                            "metode 21 Des 23:39 + lock lambat Junes 23 Des: emas lot dasar 0,10, voting16, selalu open saat flat, SL2/TP0,75 ATR5, lock+0,25 setelah gerak 0,40, time-exit 10 jam"),
-        "layer_rule": "layer maks 1 leg lot 0,05 sesudah floating >=10 menit (profit: lock+gerak>=0,4ATR5+vote>=4+tren M5; stuck: SL dasar)",
+                            "SELECTIVE entry Junes 23 Des: emas lot 0,10, voting16 |vote|>=8 + tren M5 tidak melawan + anti-chase pos60 0,15-0,85, flat menunggu; SL2/TP0,75 ATR5, lock+0,25 setelah 0,40, time-exit 10 jam"),
+        "layer_rule": "layer maks 1 leg lot 0,05 sesudah floating >=10 menit; selective: vote>=4 searah + tren M5 tidak melawan (profit tetap tren searah)",
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     _sel = pair_selection(); _pair_ok = pair_enabled()
@@ -1377,7 +1421,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
       ("arah",(f"Arah metode 21 Des M15: {(_pay['side']).upper()} regime {_pay['regime']} slope {_pay['score']}" if PAYOFF21 and _pay else f"Arah EA Pintar v3 HTF: {(_v2['side']).upper()} skor {_v2['score']:.2f} (HTF {_v2['detail'].get('htf_score')} M30 {_v2['detail'].get('htf',{}).get('m30')} H1 {_v2['detail'].get('htf',{}).get('h1')} H4 {_v2['detail'].get('htf',{}).get('h4')}, timing M5 {_v2['detail'].get('timing_m5')}, searah {_v2['detail'].get('stable')})"
                if EA_V2 and _v2 and "score" in _v2 else
                f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator"),True),
-      ("indikator",f"Voting semua indikator {ind.get('score',0):+d}/{ind.get('total',0)} — tanpa gate minimum",True),
+      ("indikator",f"Selective: voting {ind.get('score',0):+d}/{ind.get('total',0)}, tren {sn['trend']}, pos60 {(st.get('_selective') or {}).get('pos60')} — {(st.get('_selective') or {}).get('reason')}", bool((st.get('_selective') or {}).get('ok'))),
       ("sltp",(f"Metode 21 Des payoff {SYMBOL} lot {lot_setting():.2f}: SL 2xATR5, TP 2R, BE-lock setelah +1R, time-exit 10 jam (payoff backtest BTC avg win 2,93x avg loss, wr 27%)" if PAYOFF21 else f"EA Pintar v3 HTF {SYMBOL} lot {lot_setting():.2f}: arah M30/H1/H4, SL 3,5×ATR5 + TP adaptif rezim + kunci +0,1125×ATR5 setelah gerak 0,15×ATR5 + trailing + invalidasi HTF berbalik -0,35 (≥30 mnt) + time-exit 120 mnt (risiko ekor: 1 SL penuh menghapus banyak win kecil)"
                if EA_V2 else
                f"Winrate-75 {SYMBOL}: SL {W75_SL_ATR5:g}×ATR5 + TP {W75_TP_ATR5:g}×ATR5 + kunci profit +{W75_LOCK_ATR5:g}×ATR5 setelah gerak {W75_BE_TRIG_ATR5:g}×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus banyak win kecil)"),True),
@@ -1390,8 +1434,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                   + (f" — butuh ±Rp{_m_need:,.0f} > free margin Rp{_m_free:,.0f}; entry ditahan sampai margin bebas"
                      if _m_need is not None and _m_free is not None
                      else " — data margin basi/tidak tersedia; entry ditahan")),_m_ok),
-      ("posisi",("%d posisi terbuka — tunggu tutup (SL/TP/lock/time-exit), lalu open 1 posisi baru"
-                 % len(all_positions(st))) if all_positions(st) else "Flat — langsung open posisi run ini",True),
+      ("posisi",("%d posisi terbuka — tunggu tutup (SL/TP/lock/time-exit), lalu selective entry"
+                 % len(all_positions(st))) if all_positions(st) else "Flat — menunggu selective entry lolos",True),
       ("layer",f"Layer maks {LAYER_MAX} leg setengah lot sesudah floating >=10 menit — sekarang {sn['layers']} layer terbuka",True),
       ("kuota",f"Entry hari ini {st['entries_today']} — tanpa kuota/cooldown/sesi",True),
       ("tujuan","Tujuan: profit sebanyak-banyaknya — tanpa cap/halt 20–50%",True),
@@ -1399,8 +1443,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     sn["reasons"]=[{"k":k,"label":l,"ok":bool(o)} for k,l,o in reasons]
     sn["main_reason"]=(f"{len(all_positions(st))} posisi terbuka — entry baru hanya saat flat" if all_positions(st)
                        else next((l for k,l,o in reasons if not o),
-                                 "Flat + START — arah dianalisis, posisi langsung dibuka"))
-    st.pop("_indicators", None)
+                                 "Flat + START — selective entry lolos, posisi dibuka"))
+    st.pop("_indicators", None); st.pop("_selective", None)
     if len(st.get("trades", [])) > 500:
         st["trades"] = st["trades"][-500:]
     return events, floating

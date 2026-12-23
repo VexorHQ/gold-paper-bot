@@ -32,7 +32,7 @@ def test_trailing_ratchet():
 
 def test_legacy_fixed_lock():
     pos = bot.make_position('long', 3600.0, 4.0, 6, 1700000000)
-    assert pos['strategy'] == 'voting-21des-2339'
+    assert pos['strategy'] == 'selective-voting16'
     bot.arm_profit_lock(pos, 3605.0, 3599.0, armed_ts=1)
     sl = pos['sl']
     assert not bot.arm_profit_lock(pos, 3620.0, 3610.0, armed_ts=2)
