@@ -1,10 +1,27 @@
 import os,sys; sys.path.insert(0,os.path.join(os.path.dirname(__file__),'..'))
 import bot
 
+# Junes 23 Dec 2026 21:14 WIB restored always-open, so selective is
+# OFF by default. Legacy gate unit tests below opt back in explicitly.
+DEFAULT_SELECTIVE_ENTRY = bot.SELECTIVE_ENTRY
+bot.SELECTIVE_ENTRY = True
+
 def cs(px):
     # 60 bars range 90..110, last close px
     rows=[(i*60,100,110,90,100) for i in range(59)]
     rows.append((59*60,px,110,90,px)); return rows
+
+def test_always_open_is_default_and_bypasses_selective_gate():
+    assert DEFAULT_SELECTIVE_ENTRY is False
+    bot.SELECTIVE_ENTRY = False
+    try:
+        st={'positions':[],'position':None,'trades':[],'cooldown_until':9999999999}
+        # Counter-trend, weak vote, chase location and an old cooldown
+        # timestamp must not hold a flat always-open entry.
+        ok,why,_=bot.selective_entry_ok(cs(108),'long',2,'down',st=st,now_ts=1000)
+        assert ok and why == 'selective off'
+    finally:
+        bot.SELECTIVE_ENTRY = True
 
 def test_counter_trend_blocked():
     ok,why,_=bot.selective_entry_ok(cs(100),'short',-8,'up')

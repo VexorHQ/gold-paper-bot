@@ -2,7 +2,11 @@
 
 Bot scalping agresif demo: data candle/tick langsung dari Exness
 XAUUSDm via mt5direct, selalu open posisi saat START (arah dianalisis
-dulu). EA PINTAR V2 LIVE DEMO emas (ACC Junes 22 Des 2026 17:30 WIB,
+dulu). Emas 23 Des 2026 21:14 WIB kembali always-open atas perintah
+Junes: flat langsung open arah voting16 (tren M15 ikut vote), tanpa
+gate selective/anti-chase/cooldown/stabil; lot 0,10, SL 2xATR5,
+TP 0,75xATR5, lock lambat +0,25 setelah gerak 0,40xATR5, layer maks
+1 leg 0,05 sesudah 10 menit, time-exit 10 jam. EA PINTAR V2 LIVE DEMO emas (ACC Junes 22 Des 2026 17:30 WIB,
 lot 0,05): arah skor konsensus 7 expert + ridge beku (ea_v2.py +
 ea_v2_model.json, bar selesai saja), SL 3,5xATR5, TP 4,5xATR5 adaptif
 rezim, kunci +0,1125xATR5 setelah gerak 0,15xATR5 + trailing

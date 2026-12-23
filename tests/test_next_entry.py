@@ -92,9 +92,10 @@ class Method2339SLTP(unittest.TestCase):
         assert bot.PAIR_CFG["BTCUSDm"]["be_trig_atr5"] == 0.35
         assert bot.PAIR_CFG["BTCUSDm"]["lock_atr5"] == 0.15
         assert bot.PAYOFF21 is False and bot.EA_V2 is False
+        assert bot.SELECTIVE_ENTRY is False  # always-open restored 23 Dec 21:14 WIB
         assert bot.TIME_EXIT_SEC == 10 * 60 * 60
         pos = bot.make_position("long", 3600.0, 4.0, 8, 1700000000)
-        assert pos["strategy"] == "selective-voting16"
+        assert pos["strategy"] == "always-open-voting16"
         assert pos["sl"] == 3592.0 and pos["tp"] == 3603.0
         assert abs(pos["be_trig_px"] - 3601.6) < 1e-9
         assert abs(pos["lock_px"] - 3601.0) < 1e-9

@@ -135,7 +135,12 @@ RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 # 20 minutes have passed since the last loss close (SL/flip).
 # Flat waits; open position keeps levels. In-sample 119 trades:
 # combo n=33 PF1.64 vs all PF0.91 (not proven).
-SELECTIVE_ENTRY = True
+# SUPERSEDED 23 Dec 2026 21:14 WIB: Junes ordered "Open posisi
+# setiap saat saja seperti sebelum nya" after selective held flat
+# entries. Selective/anti-chase/cooldown/stability are OFF again;
+# flat opens immediately in the voting16 direction (M15 trend is
+# still one vote). Lot/SL/TP/slow lock/layer/time-exit unchanged.
+SELECTIVE_ENTRY = False
 SELECTIVE_VOTE_MIN = 8
 SELECTIVE_POS60_MAX = 0.70
 SELECTIVE_RET60_MAX_ATR5 = 2.0
@@ -817,7 +822,7 @@ def maybe_add_layer(st, price, ind_dir, ind_score, trend, now_ts,
     Returns an event string or None."""
     for pos in sorted(all_positions(st),
                       key=lambda p: float(p.get("opened") or 0)):
-        if pos.get("strategy") not in (None, "voting-21des-2339", "selective-voting16"):
+        if pos.get("strategy") not in (None, "voting-21des-2339", "selective-voting16", "always-open-voting16"):
             continue  # legacy position keeps its own method/levels
         lot = layer_lot(pos)
         margin_ok = (margin_ok_for_lot(lot)
@@ -961,8 +966,8 @@ def make_position(side, entry, atr5, vote_score, opened_ts, v2=None, payoff=None
                 opened_ts, timezone.utc).isoformat(),
             "entry_id": f"{int(opened_ts)}-{side}"}
     if not payoff and not v2:
-        pos.update({"strategy": "selective-voting16",
-                    "alasan": f"SELECTIVE KETAT Junes 23 Des: vote16>=8 + tren {TREND_TF} tidak melawan + pos60 0,30-0,70 + ret60<=2xATR5 + stabil 4mnt + cooldown 20mnt sesudah loss; SL2xATR5 TP0,75xATR5 lock lambat +0,25 setelah 0,40 layer maks1/10mnt"})
+        pos.update({"strategy": "always-open-voting16",
+                    "alasan": f"ALWAYS-OPEN Junes 23 Des 21:14: flat langsung open arah voting16 (tren {TREND_TF} ikut vote), tanpa gate selective/anti-chase/cooldown/stabil; SL2xATR5 TP0,75xATR5 lock lambat +0,25 setelah 0,40 layer maks1/10mnt"})
     if payoff:
         pos.update({"strategy": "payoff-21des",
                     "alasan": f"metode 21 Des M15 {payoff['regime']} SL2xATR5 TP2R BE+1R"})
@@ -1142,9 +1147,9 @@ def close_position(st, events, exit_px, reason, when_ts, pos=None):
                                        and pos.get("be") else reason),
                          "pnl": round(pnl, 2),
                          "closed": datetime.fromtimestamp(when_ts, timezone.utc).isoformat()})
-    # Selective ketat: any loss close (SL/flip/time) cools down 20m;
-    # a profit-lock/TP win does not.
-    st["cooldown_until"] = when_ts + SELECTIVE_COOLDOWN_SEC if pnl < 0 else 0
+    # Always-open restored: a close never starts an entry cooldown;
+    # flat reopens in the same/next cycle.
+    st["cooldown_until"] = 0
     st.pop("selective_stable", None)
     # Revert: no replacement queue; flat alone reopens (same cycle).
     st["pending_next_entries"] = 0
@@ -1485,7 +1490,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                         {"sl": 3.5, "tp": 4.5, "be_trig": 0.15, "lock": 0.1125}
                         if EA_V2 else
                         {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5}),
-        "strategy": "payoff-21des" if PAYOFF21 else "ea-pintar-v3" if EA_V2 else "selective-voting16",
+        "strategy": "payoff-21des" if PAYOFF21 else "ea-pintar-v3" if EA_V2 else "always-open-voting16",
         "selective": st.get("_selective"),
         "v2": ({"score": _pay["score"], "side": _pay["side"], "regime": _pay["regime"]}
                if PAYOFF21 and _pay else
@@ -1497,8 +1502,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                             if PAYOFF21 else
                             "EA Pintar v3 HTF: 1 posisi, selalu open saat flat, arah 60% M30/H1/H4 + 40% timing M5; tanpa layer/paralel/bypass"
                             if EA_V2 else
-                            f"SELECTIVE KETAT Junes 23 Des: emas lot 0,10, voting16 |vote|>=8 + tren {TREND_TF} tidak melawan + pos60 0,30-0,70 + ret60 maks 2xATR5 + sinyal stabil 4 mnt + cooldown 20 mnt sesudah loss, flat menunggu; SL2/TP0,75 ATR5, lock+0,25 setelah 0,40, time-exit 10 jam"),
-        "layer_rule": f"layer maks 1 leg lot 0,05 sesudah floating >=10 menit; selective: vote>=4 searah + tren {TREND_TF} tidak melawan (profit tetap tren searah)",
+                            f"ALWAYS-OPEN Junes 23 Des 21:14: emas lot 0,10, flat langsung open arah voting16 (tren {TREND_TF} ikut vote), tanpa gate selective/anti-chase/cooldown/stabil; SL2/TP0,75 ATR5, lock+0,25 setelah 0,40, time-exit 10 jam"),
+        "layer_rule": f"layer maks 1 leg lot 0,05 sesudah floating >=10 menit; jalur profit vote>=4 + tren {TREND_TF} searah, jalur stuck tetap layer",
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     _sel = pair_selection(); _pair_ok = pair_enabled()
@@ -1517,7 +1522,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
       ("arah",(f"Arah metode 21 Des M15: {(_pay['side']).upper()} regime {_pay['regime']} slope {_pay['score']}" if PAYOFF21 and _pay else f"Arah EA Pintar v3 HTF: {(_v2['side']).upper()} skor {_v2['score']:.2f} (HTF {_v2['detail'].get('htf_score')} M30 {_v2['detail'].get('htf',{}).get('m30')} H1 {_v2['detail'].get('htf',{}).get('h1')} H4 {_v2['detail'].get('htf',{}).get('h4')}, timing M5 {_v2['detail'].get('timing_m5')}, searah {_v2['detail'].get('stable')})"
                if EA_V2 and _v2 and "score" in _v2 else
                f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator"),True),
-      ("indikator",f"Selective: voting {ind.get('score',0):+d}/{ind.get('total',0)}, tren {TREND_TF} {sn['trend']}, pos60 {(st.get('_selective') or {}).get('pos60')} — {(st.get('_selective') or {}).get('reason')}", bool((st.get('_selective') or {}).get('ok'))),
+      ("indikator",f"Always-open: voting {ind.get('score',0):+d}/{ind.get('total',0)}, tren {TREND_TF} {sn['trend']} ikut vote — tanpa gate selective/anti-chase/cooldown",True),
       ("sltp",(f"Metode 21 Des payoff {SYMBOL} lot {lot_setting():.2f}: SL 2xATR5, TP 2R, BE-lock setelah +1R, time-exit 10 jam (payoff backtest BTC avg win 2,93x avg loss, wr 27%)" if PAYOFF21 else f"EA Pintar v3 HTF {SYMBOL} lot {lot_setting():.2f}: arah M30/H1/H4, SL 3,5×ATR5 + TP adaptif rezim + kunci +0,1125×ATR5 setelah gerak 0,15×ATR5 + trailing + invalidasi HTF berbalik -0,35 (≥30 mnt) + time-exit 120 mnt (risiko ekor: 1 SL penuh menghapus banyak win kecil)"
                if EA_V2 else
                f"Winrate-75 {SYMBOL}: SL {W75_SL_ATR5:g}×ATR5 + TP {W75_TP_ATR5:g}×ATR5 + kunci profit +{W75_LOCK_ATR5:g}×ATR5 setelah gerak {W75_BE_TRIG_ATR5:g}×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus banyak win kecil)"),True),
@@ -1530,16 +1535,16 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                   + (f" — butuh ±Rp{_m_need:,.0f} > free margin Rp{_m_free:,.0f}; entry ditahan sampai margin bebas"
                      if _m_need is not None and _m_free is not None
                      else " — data margin basi/tidak tersedia; entry ditahan")),_m_ok),
-      ("posisi",("%d posisi terbuka — tunggu tutup (SL/TP/lock/time-exit), lalu selective entry"
-                 % len(all_positions(st))) if all_positions(st) else "Flat — menunggu selective entry lolos",True),
+      ("posisi",("%d posisi terbuka — tunggu tutup (SL/TP/lock/time-exit), lalu langsung open lagi"
+                 % len(all_positions(st))) if all_positions(st) else "Flat — langsung open posisi arah voting",True),
       ("layer",f"Layer maks {LAYER_MAX} leg setengah lot sesudah floating >=10 menit — sekarang {sn['layers']} layer terbuka",True),
-      ("kuota",f"Entry hari ini {st['entries_today']} — cooldown 20 mnt sesudah loss, sinyal stabil 4 mnt",True),
+      ("kuota",f"Entry hari ini {st['entries_today']} — always-open, tanpa cooldown/kuota entry",True),
       ("tujuan","Tujuan: profit sebanyak-banyaknya — tanpa cap/halt 20–50%",True),
     ]
     sn["reasons"]=[{"k":k,"label":l,"ok":bool(o)} for k,l,o in reasons]
     sn["main_reason"]=(f"{len(all_positions(st))} posisi terbuka — entry baru hanya saat flat" if all_positions(st)
                        else next((l for k,l,o in reasons if not o),
-                                 "Flat + START — selective entry lolos, posisi dibuka"))
+                                 "Flat + START — always-open, posisi dibuka arah voting"))
     st.pop("_indicators", None); st.pop("_selective", None)
     if len(st.get("trades", [])) > 500:
         st["trades"] = st["trades"][-500:]

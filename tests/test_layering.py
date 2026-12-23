@@ -50,11 +50,12 @@ class LayerGate(unittest.TestCase):
         # margin gate
         self.assertFalse(bot.layer_allowed(p, 104.0, "long", 6, "up", 600, False)[0])
 
-    def test_stuck_path_10m_selective(self):
+    def test_stuck_path_10m_always_open(self):
         p = pos(opened=0)  # adverse, lock not armed
         self.assertFalse(bot.layer_allowed(p, 97.0, "long", 8, "up", 599, True)[0])
-        # selective: counter-signal stuck layer blocked
-        self.assertFalse(bot.layer_allowed(p, 97.0, "short", -8, "down", 600, True)[0])
+        # always-open restored: counter-signal no longer blocks stuck layer
+        self.assertEqual(bot.layer_allowed(p, 97.0, "short", -8, "down", 600, True),
+                         (True, "stuck10m"))
         ok, why = bot.layer_allowed(p, 97.0, "long", 8, "flat", 600, True)
         self.assertEqual((ok, why), (True, "stuck10m"))
         # hugging base SL (<0.25 ATR5 away): skip
@@ -171,10 +172,10 @@ class LayerProcessSameCycle(unittest.TestCase):
         old = pos(age=601, bypass_10m_done=False)
         st, events = self._run([old], price=97.0)
         self.assertEqual(len(st["positions"]), 1)  # no bypass entry
-        self.assertEqual(len(old["layers"]), 0)    # selective blocks weak-vote stuck layer
+        self.assertEqual(len(old["layers"]), 1)    # always-open: stuck layer after 10m
         self.assertEqual(st["snapshot"]["layer_max"], 1)
-        self.assertEqual(st["snapshot"]["layers"], 0)
-        self.assertEqual(st["snapshot"]["strategy"], "selective-voting16")
+        self.assertEqual(st["snapshot"]["layers"], 1)
+        self.assertEqual(st["snapshot"]["strategy"], "always-open-voting16")
 
     def test_layer_sl_exit_live_base_stays_no_replacement(self):
         leg = {"side": "long", "layer": 1, "age": 3600, "entry": 98.0,
