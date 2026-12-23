@@ -110,7 +110,7 @@ MIN_PARALLEL_POSITIONS = 1  # revert: single position, no top-up
 # Layering exact 21 Dec 2026 23:39 WIB: max ONE add-on leg, half
 # the base lot (0.10 -> 0.05), only after floating >=10 minutes.
 # (a) profit path — lock armed + favourable move >=0.4 ATR5 +
-# vote >=4 same direction + M5 trend aligned; layer SL = lock price.
+# vote >=4 same direction + trend aligned (gold M15); layer SL = lock price.
 # (b) stuck path — age >=10m even if lock not armed / trend against;
 # layer SL = base SL. Both: margin ok + TP remain >=0.25 ATR5.
 LAYER_MAX = 1
@@ -126,8 +126,9 @@ RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 # entries only; open legacy position keeps its stored levels. BTC off.
 # Selective entry (Junes 23 Dec 2026 16:36 WIB "Coba jangan selalu
 # open posisi" -> "Selective entry"; tightened 18:35 WIB
-# "Perketat selective" after a flip entry 7s after a loss close):
-# gold base entry only when |vote16| >= 8, M5 trend not against
+# "Perketat selective" after a flip entry 7s after a loss close;
+# trend timeframe changed 18:46 WIB "Pakai trend m15 saja"):
+# gold base entry only when |vote16| >= 8, M15 trend not against
 # direction, price not chasing (long pos60<=0.70, short >=0.30),
 # 60m move already <=2xATR5 in entry direction, the full gate has
 # passed continuously for 4 minutes in the same direction, and
@@ -140,6 +141,9 @@ SELECTIVE_POS60_MAX = 0.70
 SELECTIVE_RET60_MAX_ATR5 = 2.0
 SELECTIVE_STABLE_SEC = 4*60
 SELECTIVE_COOLDOWN_SEC = SL_COOLDOWN_SEC
+# Trend timeframe: gold reads trend from M15 only (Junes 23 Dec
+# 2026 18:46 WIB); BTC keeps its existing M5 trend untouched.
+TREND_TF = "M15" if SYMBOL == "XAUUSDm" else "M5"
 EA_V2 = False  # off: exact 21 Dec 23:39 voting method restored
 PAYOFF21 = False  # off: Junes chose the 23:39 voting method instead
 
@@ -232,17 +236,19 @@ def stdev(vals):
     return (sum((v - m) ** 2 for v in vals) / len(vals)) ** 0.5
 
 def indicator_vote(cs, m5):
-    """All-techniques direction vote on completed M1 bars (+M5 trend).
-    Returns (direction, score, detail dict). +1 bullish / -1 bearish
-    per technique; ATR/ADX measure strength, not direction alone."""
+    """All-techniques direction vote on completed M1 bars (+ trend:
+    M15 for gold, M5 for BTC). Returns (direction, score, detail).
+    +1 bullish / -1 bearish per technique; ATR/ADX measure strength,
+    not direction alone."""
     closes = [c[4] for c in cs]; highs = [c[2] for c in cs]; lows = [c[3] for c in cs]
     cl = closes[-1]; votes = {}
     e20 = ema(closes, 20)[-1]; e50 = ema(closes, 50)[-1]; e200 = ema(closes, 200)[-1]
     votes["EMA20"] = 1 if cl > e20 else -1
     votes["EMA50/200"] = 1 if e50 > e200 else -1
     votes["SMA20/50"] = 1 if sma(closes, 20) > sma(closes, 50) else -1
-    tr = trend_at(m5, cs[-1][0], cl)
-    votes["TrenM5"] = 1 if tr == "up" else -1 if tr == "down" else (1 if cl > e20 else -1)
+    tr = trend_for_symbol(m5, cs[-1][0], cl)
+    votes[f"Tren{TREND_TF}"] = (1 if tr == "up" else -1 if tr == "down"
+                                else (1 if cl > e20 else -1))
     r = rsi(closes)[-1]
     votes["RSI"] = 1 if r >= 50 else -1
     macd_line = [a - b for a, b in zip(ema(closes, 12), ema(closes, 26))]
@@ -695,7 +701,7 @@ def selective_entry_ok(cs, side, score, trend, st=None, now_ts=None,
     if score * d < SELECTIVE_VOTE_MIN:
         base_fail = f"vote {score:+d} belum >= {SELECTIVE_VOTE_MIN} searah"
     elif trend == ("down" if d > 0 else "up"):
-        base_fail = f"tren M5 {trend} melawan {side}"
+        base_fail = f"tren {TREND_TF} {trend} melawan {side}"
     elif d > 0 and pos60 > SELECTIVE_POS60_MAX + 1e-9:
         base_fail = f"chase puncak range pos60 {pos60:.2f} > {SELECTIVE_POS60_MAX:.2f}"
     elif d < 0 and pos60 < 1 - SELECTIVE_POS60_MAX - 1e-9:
@@ -781,7 +787,7 @@ def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
         if ind_dir != pos["side"] or ind_score * d < LAYER_VOTE_MIN:
             return False, "vote tidak searah/kuat"
         if trend != ("up" if d > 0 else "down"):
-            return False, "tren M5 tidak searah"
+            return False, f"tren {TREND_TF} tidak searah"
         if (pos["sl"] - pos["entry"]) * d <= 0:
             return False, "SL belum profit"
         # Layer SL = lock price; if market hugs it the layer dies in
@@ -795,7 +801,7 @@ def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
         if ind_dir != pos["side"] or ind_score * d < LAYER_VOTE_MIN:
             return False, "selective: vote layer tidak searah/kuat"
         if trend == ("down" if d > 0 else "up"):
-            return False, "selective: tren M5 melawan layer"
+            return False, f"selective: tren {TREND_TF} melawan layer"
     # Stuck path: floating >=10m without (enough) favourable move —
     # layer at the base SL level so risk stays bounded; skip if
     # price is already hugging that SL (instant stop-out).
@@ -956,7 +962,7 @@ def make_position(side, entry, atr5, vote_score, opened_ts, v2=None, payoff=None
             "entry_id": f"{int(opened_ts)}-{side}"}
     if not payoff and not v2:
         pos.update({"strategy": "selective-voting16",
-                    "alasan": "SELECTIVE KETAT Junes 23 Des: vote16>=8 + tren M5 tidak melawan + pos60 0,30-0,70 + ret60<=2xATR5 + stabil 4mnt + cooldown 20mnt sesudah loss; SL2xATR5 TP0,75xATR5 lock lambat +0,25 setelah 0,40 layer maks1/10mnt"})
+                    "alasan": f"SELECTIVE KETAT Junes 23 Des: vote16>=8 + tren {TREND_TF} tidak melawan + pos60 0,30-0,70 + ret60<=2xATR5 + stabil 4mnt + cooldown 20mnt sesudah loss; SL2xATR5 TP0,75xATR5 lock lambat +0,25 setelah 0,40 layer maks1/10mnt"})
     if payoff:
         pos.update({"strategy": "payoff-21des",
                     "alasan": f"metode 21 Des M15 {payoff['regime']} SL2xATR5 TP2R BE+1R"})
@@ -1021,7 +1027,10 @@ def entry_market(cs, price, atr_val, detail, trend, ts, path, side, dist, st):
         "spread_atr": atr_units(SPREAD),
         "atr": _r(atr_v, 3), "atr_pct": _r(100 * atr_v / price, 4) if price else None,
         "sl_dist": _r(dist, 3), "sl_atr_mult": atr_units(dist),
-        "trend_m5": trend, "rsi": detail.get("rsi"), "adx": detail.get("adx"),
+        "trend_tf": TREND_TF, "trend": trend,
+        "trend_m15": trend if TREND_TF == "M15" else None,
+        "trend_m5": trend if TREND_TF == "M5" else None,
+        "rsi": detail.get("rsi"), "adx": detail.get("adx"),
         "pdi": detail.get("pdi"), "ndi": detail.get("ndi"),
         "macd_hist": detail.get("macd_hist"),
         "macd_hist_atr": atr_units(detail.get("macd_hist")),
@@ -1085,6 +1094,40 @@ def trend_at(m5, t, cl):
     if e50[-1] < e200[-1] and closes[-1] < e50[-1] and e50[-1] < e50[-4]:
         return "down"
     return "flat"
+
+def m15_closes_at(m5, t, cl):
+    """M15 closes as of minute bar time t, aggregated from M5 bars.
+
+    Completed M15 buckets use the last M5 close inside the bucket;
+    the forming M15 bucket close is the current minute/live close.
+    M5 bars from later in the forming bucket are never read, so a
+    replayed bar cannot see its own future."""
+    bucket = t - t % 900
+    by_bucket = {}
+    for c in m5 or ():
+        if c[0] < bucket:
+            by_bucket[c[0] - c[0] % 900] = c[4]
+    closes = [by_bucket[k] for k in sorted(by_bucket)]
+    closes.append(cl)
+    return closes
+
+def trend_m15_at(m5, t, cl):
+    """M15 EMA50/200 trend (same up/down/flat rule as trend_at, but
+    on M15 closes: EMA50 vs EMA200, price vs EMA50, EMA50 slope
+    over the last 3 M15 bars)."""
+    closes = m15_closes_at(m5, t, cl)
+    if len(closes) < 4:
+        return "flat"
+    e50, e200 = ema(closes, 50), ema(closes, 200)
+    if e50[-1] > e200[-1] and closes[-1] > e50[-1] and e50[-1] > e50[-4]:
+        return "up"
+    if e50[-1] < e200[-1] and closes[-1] < e50[-1] and e50[-1] < e50[-4]:
+        return "down"
+    return "flat"
+
+def trend_for_symbol(m5, t, cl):
+    """Gold trend = M15 only (Junes 23 Dec 2026); BTC stays M5."""
+    return trend_m15_at(m5, t, cl) if TREND_TF == "M15" else trend_at(m5, t, cl)
 
 def close_position(st, events, exit_px, reason, when_ts, pos=None):
     poss = all_positions(st)
@@ -1191,7 +1234,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         # Aggressive demo: momentum direction, no pullback/cross/session/
         # cooldown gates. Full indicator vote decides forced START entry
         # below; in-loop entry uses trend/EMA/RSI momentum.
-        trend = trend_at(m5, t, cl)
+        trend = trend_for_symbol(m5, t, cl)
         sig = "none"; _vs = 0; _vd_detail = {}
         if (trend == "up" or (trend == "flat" and cl > e20[i])) and cl > e20[i] and RSI_LONG_MIN <= r[i] < RSI_LONG_MAX:
             sig = "long"
@@ -1334,7 +1377,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     _v2_stable = bool(_v2 and _v2.get("detail", {}).get("stable"))
     if EA_V2 and _v2 and "side" in _v2 and not _v2_stable and not all_positions(st):
         events.append("EA v3 HTF vs timing M5 belum searah — entry ditahan sebentar")
-    _live_trend = trend_at(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat"
+    _live_trend = trend_for_symbol(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat"
     _sel_ok, _sel_why, _sel_pos60 = selective_entry_ok(
         live_cs, ind_dir, ind_score, _live_trend, st=st, now_ts=now_ts,
         atr5=atr5_of(live_m5, a_live[-1]) if a_live else None)
@@ -1369,7 +1412,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
         new_pos["entry_trigger"] = _trigger
         new_pos["market"] = entry_market(
             live_cs, entry, a_live[-1], ind_detail,
-            trend_at(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat",
+            trend_for_symbol(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat",
             now_ts, _trigger if _trigger != "flat" else "open_on_start",
             entry_dir, dist, st)
         all_positions(st).append(new_pos)
@@ -1394,7 +1437,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
             and SOURCE.startswith("Exness"):
         _ev = maybe_add_layer(
             st, price, ind_dir, ind_score,
-            trend_at(live_m5, live_cs[-1][0], live_cs[-1][4])
+            trend_for_symbol(live_m5, live_cs[-1][0], live_cs[-1][4])
             if live_cs else "flat",
             now_ts,
             lambda lot: margin_status(price, lot)[0],
@@ -1421,7 +1464,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                    if day_anchor > 0 else None)
     st["snapshot"] = {
         "time": now.isoformat(), "price": price, "bid": live_bid,
-        "trend": trend_at(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat",
+        "trend": trend_for_symbol(live_m5, live_cs[-1][0], live_cs[-1][4]) if live_cs else "flat", "trend_tf": TREND_TF,
         "rsi": round(r_live[-1], 1) if r_live else 50.0,
         "atr": round(a_live[-1], 3) if a_live else 0.0,
         "ema20": round(e20_live[-1], 2) if e20_live else price,
@@ -1454,8 +1497,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                             if PAYOFF21 else
                             "EA Pintar v3 HTF: 1 posisi, selalu open saat flat, arah 60% M30/H1/H4 + 40% timing M5; tanpa layer/paralel/bypass"
                             if EA_V2 else
-                            "SELECTIVE KETAT Junes 23 Des: emas lot 0,10, voting16 |vote|>=8 + tren M5 tidak melawan + pos60 0,30-0,70 + ret60 maks 2xATR5 + sinyal stabil 4 mnt + cooldown 20 mnt sesudah loss, flat menunggu; SL2/TP0,75 ATR5, lock+0,25 setelah 0,40, time-exit 10 jam"),
-        "layer_rule": "layer maks 1 leg lot 0,05 sesudah floating >=10 menit; selective: vote>=4 searah + tren M5 tidak melawan (profit tetap tren searah)",
+                            f"SELECTIVE KETAT Junes 23 Des: emas lot 0,10, voting16 |vote|>=8 + tren {TREND_TF} tidak melawan + pos60 0,30-0,70 + ret60 maks 2xATR5 + sinyal stabil 4 mnt + cooldown 20 mnt sesudah loss, flat menunggu; SL2/TP0,75 ATR5, lock+0,25 setelah 0,40, time-exit 10 jam"),
+        "layer_rule": f"layer maks 1 leg lot 0,05 sesudah floating >=10 menit; selective: vote>=4 searah + tren {TREND_TF} tidak melawan (profit tetap tren searah)",
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     _sel = pair_selection(); _pair_ok = pair_enabled()
@@ -1474,7 +1517,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
       ("arah",(f"Arah metode 21 Des M15: {(_pay['side']).upper()} regime {_pay['regime']} slope {_pay['score']}" if PAYOFF21 and _pay else f"Arah EA Pintar v3 HTF: {(_v2['side']).upper()} skor {_v2['score']:.2f} (HTF {_v2['detail'].get('htf_score')} M30 {_v2['detail'].get('htf',{}).get('m30')} H1 {_v2['detail'].get('htf',{}).get('h1')} H4 {_v2['detail'].get('htf',{}).get('h4')}, timing M5 {_v2['detail'].get('timing_m5')}, searah {_v2['detail'].get('stable')})"
                if EA_V2 and _v2 and "score" in _v2 else
                f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator"),True),
-      ("indikator",f"Selective: voting {ind.get('score',0):+d}/{ind.get('total',0)}, tren {sn['trend']}, pos60 {(st.get('_selective') or {}).get('pos60')} — {(st.get('_selective') or {}).get('reason')}", bool((st.get('_selective') or {}).get('ok'))),
+      ("indikator",f"Selective: voting {ind.get('score',0):+d}/{ind.get('total',0)}, tren {TREND_TF} {sn['trend']}, pos60 {(st.get('_selective') or {}).get('pos60')} — {(st.get('_selective') or {}).get('reason')}", bool((st.get('_selective') or {}).get('ok'))),
       ("sltp",(f"Metode 21 Des payoff {SYMBOL} lot {lot_setting():.2f}: SL 2xATR5, TP 2R, BE-lock setelah +1R, time-exit 10 jam (payoff backtest BTC avg win 2,93x avg loss, wr 27%)" if PAYOFF21 else f"EA Pintar v3 HTF {SYMBOL} lot {lot_setting():.2f}: arah M30/H1/H4, SL 3,5×ATR5 + TP adaptif rezim + kunci +0,1125×ATR5 setelah gerak 0,15×ATR5 + trailing + invalidasi HTF berbalik -0,35 (≥30 mnt) + time-exit 120 mnt (risiko ekor: 1 SL penuh menghapus banyak win kecil)"
                if EA_V2 else
                f"Winrate-75 {SYMBOL}: SL {W75_SL_ATR5:g}×ATR5 + TP {W75_TP_ATR5:g}×ATR5 + kunci profit +{W75_LOCK_ATR5:g}×ATR5 setelah gerak {W75_BE_TRIG_ATR5:g}×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus banyak win kecil)"),True),

@@ -66,3 +66,32 @@ def test_cooldown_derived_from_last_loss_trade():
         'trades':[{'layers':[],'pnl':-5000,'closed':closed,'reason':'MT5-closed'}]}
     ok,why,_=bot.selective_entry_ok(cs(100),'long',12,'up',st=st,now_ts=1100)
     assert not ok and 'cooldown' in why
+
+def _m5_series(step, n_m15=260):
+    # 3 M5 bars per M15 bucket; M15 close rises/falls by step.
+    rows=[]
+    for b in range(n_m15):
+        base=1000+b*step
+        for j in range(3):
+            px=base+step*(j-2)/3
+            rows.append(((b*3+j)*300,px,px+0.1,px-0.1,px))
+    return rows
+
+def test_trend_m15_up_down_flat():
+    up=_m5_series(1.0); t=260*900; cl=1000+260
+    assert bot.trend_m15_at(up,t,cl)=='up'
+    down=_m5_series(-1.0)
+    assert bot.trend_m15_at(down,t,1000-260)=='down'
+    flat=_m5_series(0.0)
+    assert bot.trend_m15_at(flat,t,1000)=='flat'
+
+def test_trend_m15_no_future_leak_and_gold_uses_m15():
+    up=_m5_series(1.0); t=260*900
+    # A crashing M5 bar later inside the forming M15 bucket must not
+    # be read when evaluating at the bucket start.
+    poisoned=up+[(t+600,1,1,1,1)]
+    assert bot.m15_closes_at(poisoned,t,1260)==bot.m15_closes_at(up,t,1260)
+    assert bot.TREND_TF=='M15'  # default symbol XAUUSDm
+    assert bot.trend_for_symbol(up,t,1260)=='up'
+    ok,why,_=bot.selective_entry_ok(cs(100),'short',-12,'up')
+    assert not ok and 'tren M15' in why
