@@ -23,3 +23,4 @@ pair.json
 .publish.log
 .run_all.log
 .daemon.env
+.daemon-session-start
