@@ -53,13 +53,45 @@ class LayerGate(unittest.TestCase):
     def test_stuck_path_10m_always_open(self):
         p = pos(opened=0)  # adverse, lock not armed
         self.assertFalse(bot.layer_allowed(p, 97.0, "long", 8, "up", 599, True)[0])
-        # always-open restored: counter-signal no longer blocks stuck layer
-        self.assertEqual(bot.layer_allowed(p, 97.0, "short", -8, "down", 600, True),
+        # Junes 23 Des 22:44: confirmed reversal (vote >=8 against
+        # + M15 trend against) blocks the stuck layer
+        ok, why = bot.layer_allowed(p, 97.0, "short", -8, "down", 600, True)
+        self.assertFalse(ok); self.assertIn("balik arah terkonfirmasi", why)
+        ok, why = bot.layer_allowed(p, 97.0, "short", -12, "down", 600, True)
+        self.assertFalse(ok); self.assertIn("balik arah terkonfirmasi", why)
+        # weak counter-signal alone is not confirmation: stuck layer ok
+        self.assertEqual(bot.layer_allowed(p, 97.0, "short", -4, "down", 600, True),
+                         (True, "stuck10m"))
+        # strong counter-vote without trend against: not confirmed yet
+        self.assertEqual(bot.layer_allowed(p, 97.0, "short", -12, "flat", 600, True),
                          (True, "stuck10m"))
         ok, why = bot.layer_allowed(p, 97.0, "long", 8, "flat", 600, True)
         self.assertEqual((ok, why), (True, "stuck10m"))
         # hugging base SL (<0.25 ATR5 away): skip
         self.assertFalse(bot.layer_allowed(p, 82.0, "long", 8, "up", 600, True)[0])
+
+    def test_reversal_candle_blocks_layer(self):
+        # shooting star at the 15m peak against a long: no layer,
+        # even though vote/trend still favour the position
+        rows = [(i * 60, 100.0, 100.5, 99.5, 100.0) for i in range(20)]
+        rows[-1] = (19 * 60, 100.0, 103.0, 99.8, 100.2)
+        p = pos(opened=0)
+        ok, why = bot.layer_allowed(p, 100.2, "long", 8, "up", 600, True,
+                                    cs=rows)
+        self.assertFalse(ok)
+        self.assertIn("balik arah terkonfirmasi", why)
+        self.assertIn("shooting star", why)
+        # same position, continuation candle at peak: layer allowed
+        rows[-1] = (19 * 60, 100.0, 103.0, 99.9, 102.8)
+        ok, why = bot.layer_allowed(p, 102.8, "long", 8, "up", 600, True,
+                                    cs=rows)
+        self.assertEqual((ok, why), (True, "stuck10m"))
+        # maybe_add_layer passes candles through
+        rows[-1] = (19 * 60, 100.0, 103.0, 99.8, 100.2)
+        st = st_of(p)
+        self.assertIsNone(bot.maybe_add_layer(
+            st, 100.2, "long", 8, "up", 600, True, cs=rows))
+        self.assertEqual(len(p["layers"]), 0)
 
     def test_gap_and_lifetime_max_five(self):
         p = pos(opened=0)

@@ -155,6 +155,15 @@ SELECTIVE_ENTRY = False
 # gate is re-enabled by this.
 REVERSAL_CANDLE_GATE = True
 REVERSAL_EXTREME_BARS = 15
+# Layer reversal block (Junes 23 Dec 2026 22:44 WIB: "Kalo sinyal
+# konfirmasi balik arah jangan layering", after a stuck layer opened
+# at vote -12 against a long that then hit full SL): no layer leg
+# (profit or stuck path) while reversal against the position is
+# CONFIRMED — vote16 >=8 against the position AND M15 trend against
+# it, or a reversal candle pattern against the position at the 15m
+# extreme. A weak counter-signal alone still allows the stuck
+# layer (always-open method unchanged); base entry unchanged.
+LAYER_REVERSAL_VOTE_MIN = 8
 SELECTIVE_VOTE_MIN = 8
 SELECTIVE_POS60_MAX = 0.70
 SELECTIVE_RET60_MAX_ATR5 = 2.0
@@ -845,7 +854,7 @@ def reversal_candle_gate(cs, side):
     return True, "tidak ada candle reversal melawan arah", None
 
 def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
-                  margin_free_ok):
+                  margin_free_ok, cs=None):
     """Layer gate for one position. Returns (ok, reason) with
     reason 'profit' / 'stuck10m' when allowed."""
     if not pos:
@@ -871,6 +880,20 @@ def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
     age = now_ts - float(_opened if _opened is not None else now_ts)
     if age < LAYER_MIN_AGE_SEC:
         return False, "floating belum 10 menit"
+    # Confirmed reversal against the position: never add a layer
+    # into a turn the signal has already confirmed (Junes 22:44).
+    if SYMBOL == "XAUUSDm":
+        if (ind_dir != pos["side"]
+                and ind_score * d <= -LAYER_REVERSAL_VOTE_MIN
+                and trend == ("down" if d > 0 else "up")):
+            return False, (f"sinyal balik arah terkonfirmasi "
+                           f"(vote {ind_score:+d} + tren {TREND_TF} "
+                           f"melawan posisi) — layer ditahan")
+        if cs:
+            _rok, _rwhy, _rpat = reversal_candle_gate(cs, pos["side"])
+            if not _rok:
+                return False, (f"sinyal balik arah terkonfirmasi "
+                               f"({_rpat}) — layer ditahan")
     move = (price - pos["entry"]) * d
     if pos.get("be") and move >= LAYER_MOVE_ATR5 * atr5:
         # Profit path: lock armed and price well in favour. Vote and
@@ -902,7 +925,7 @@ def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
     return True, "stuck10m"
 
 def maybe_add_layer(st, price, ind_dir, ind_score, trend, now_ts,
-                    margin_ok_for_lot, entry_px=None):
+                    margin_ok_for_lot, entry_px=None, cs=None):
     """Open at most ONE layer per call (oldest eligible position
     first) so several positions ageing together cannot burst-add.
     margin_ok_for_lot: callable(lot)->bool (or a plain bool).
@@ -916,7 +939,7 @@ def maybe_add_layer(st, price, ind_dir, ind_score, trend, now_ts,
                      if callable(margin_ok_for_lot)
                      else bool(margin_ok_for_lot))
         ok, why = layer_allowed(pos, price, ind_dir, ind_score,
-                                trend, now_ts, margin_ok)
+                                trend, now_ts, margin_ok, cs=cs)
         if not ok:
             continue
         d = 1 if pos["side"] == "long" else -1
@@ -1539,7 +1562,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
             if live_cs else "flat",
             now_ts,
             lambda lot: margin_status(price, lot)[0],
-            entry_px=lambda side: (ask if side == "long" else bid))
+            entry_px=lambda side: (ask if side == "long" else bid),
+            cs=live_cs)
         if _ev:
             events.append(_ev)
     # Always-open demo: no halt close/entry block. SL/TP/time-exit remain.
@@ -1597,7 +1621,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                             "EA Pintar v3 HTF: 1 posisi, selalu open saat flat, arah 60% M30/H1/H4 + 40% timing M5; tanpa layer/paralel/bypass"
                             if EA_V2 else
                             f"ALWAYS-OPEN Junes 23 Des 21:14: emas lot 0,10, flat langsung open arah voting16 (tren {TREND_TF} ikut vote), tanpa gate selective/anti-chase/cooldown/stabil, hanya ditahan candle reversal di pucuk/dasar 15m; SL2/TP0,75 ATR5, lock+0,25 setelah 0,40, time-exit 10 jam"),
-        "layer_rule": f"layer maks 1 leg lot 0,05 sesudah floating >=10 menit; jalur profit vote>=4 + tren {TREND_TF} searah, jalur stuck tetap layer",
+        "layer_rule": f"layer maks 1 leg lot 0,05 sesudah floating >=10 menit; jalur profit vote>=4 + tren {TREND_TF} searah, jalur stuck tetap layer; layer ditahan bila sinyal balik arah terkonfirmasi (vote >=8 melawan + tren {TREND_TF} melawan, atau candle reversal melawan posisi)",
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
     _sel = pair_selection(); _pair_ok = pair_enabled()
