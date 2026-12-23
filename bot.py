@@ -141,6 +141,20 @@ RSI_SHORT_MIN, RSI_SHORT_MAX = 25, 55
 # flat opens immediately in the voting16 direction (M15 trend is
 # still one vote). Lot/SL/TP/slow lock/layer/time-exit unchanged.
 SELECTIVE_ENTRY = False
+# Reversal-candle gate (Junes 23 Dec 2026 21:53 WIB: "buat bot nya
+# dapat membaca candle yang ingin balik arah agar tidak open di
+# pucuk"): always-open stays, but a NEW gold base entry is held
+# while the latest M1 candle (forming or just closed) at the
+# 15-minute peak/trough shows a reversal pattern against the entry
+# direction (shooting star / bearish engulfing / long-upper-wick
+# rejection / evening star at the peak; hammer / bullish
+# engulfing / long-lower-wick rejection / morning star at the
+# trough). Self-clearing: once price pulls back off the extreme or
+# a continuation candle prints, the pattern is gone and the flat
+# entry opens as before. No vote/trend/pos60/cooldown/stability
+# gate is re-enabled by this.
+REVERSAL_CANDLE_GATE = True
+REVERSAL_EXTREME_BARS = 15
 SELECTIVE_VOTE_MIN = 8
 SELECTIVE_POS60_MAX = 0.70
 SELECTIVE_RET60_MAX_ATR5 = 2.0
@@ -757,6 +771,79 @@ def selective_entry_ok(cs, side, score, trend, st=None, now_ts=None,
                        f"({side})"), pos60
     return True, "selective lolos", pos60
 
+def reversal_candle_gate(cs, side):
+    """Gold peak/trough reversal-candle gate. Returns
+    (ok, reason, pattern). ok=False only when the latest M1 candle
+    sits at the 15m extreme in the entry direction AND its shape
+    says price is being rejected / turning against that direction.
+    Mid-range reversal candles never block (that was selective)."""
+    if not REVERSAL_CANDLE_GATE or SYMBOL != "XAUUSDm":
+        return True, "reversal gate off", None
+    if side not in ("long", "short") or not cs or len(cs) < 16:
+        return True, "data candle kurang", None
+    d = 1 if side == "long" else -1
+    seg = cs[-REVERSAL_EXTREME_BARS:]
+    hi = max(c[2] for c in seg); lo = min(c[3] for c in seg)
+    if hi <= lo:
+        return True, "range datar", None
+    c = cs[-1]; p = cs[-2]; p2 = cs[-3]
+    _t, op, ch, clow, cl = c[:5]
+    _pt, pop, ph, pl, pcl = p[:5]
+    _p2t, p2op, _p2h, _p2l, p2cl = p2[:5]
+    rng = ch - clow
+    if rng <= 0:
+        return True, "candle datar", None
+    # Noise guard: a reversal shape on a candle far smaller than
+    # the recent median M1 range is spread jitter, not rejection.
+    ranges = sorted(x[2] - x[3] for x in cs[-20:])
+    median_rng = ranges[len(ranges) // 2]
+    if median_rng > 0 and rng < 0.7 * median_rng:
+        return True, "candle reversal terlalu kecil (noise)", None
+    body = abs(cl - op)
+    upper = ch - max(op, cl)
+    lower = min(op, cl) - clow
+    close_pos = (cl - clow) / rng  # 0 = close at low, 1 = at high
+    p_body = abs(pcl - pop); p_rng = ph - pl
+    p2_body = abs(p2cl - p2op); p2_rng = _p2h - _p2l
+    pattern = None
+    if d > 0:
+        # At the peak: this candle's high is in the top 10% of the
+        # 15m range (it made / is probing the peak).
+        if (ch - lo) / (hi - lo) < 0.90:
+            return True, "bukan di pucuk 15m", None
+        if upper >= 2 * body and upper >= 0.5 * rng and close_pos <= 0.40:
+            pattern = "shooting star di pucuk"
+        elif body <= 0.2 * rng and upper >= 0.6 * rng:
+            pattern = "doji sumbu atas panjang di pucuk (penolakan harga)"
+        elif (pcl > pop and cl < op and op >= pcl - 1e-9
+              and cl <= pop + 1e-9 and body >= p_body
+              and body >= 0.5 * rng):
+            pattern = "bearish engulfing di pucuk"
+        elif (p2cl > p2op and p2_rng > 0 and p2_body >= 0.6 * p2_rng
+              and p_rng > 0 and p_body <= 0.3 * p_rng and ph >= ch - 1e-9
+              and cl < op and cl < (p2op + p2cl) / 2):
+            pattern = "evening star di pucuk"
+    else:
+        if (clow - lo) / (hi - lo) > 0.10:
+            return True, "bukan di dasar 15m", None
+        if lower >= 2 * body and lower >= 0.5 * rng and close_pos >= 0.60:
+            pattern = "hammer di dasar"
+        elif body <= 0.2 * rng and lower >= 0.6 * rng:
+            pattern = "doji sumbu bawah panjang di dasar (penolakan harga)"
+        elif (pcl < pop and cl > op and op <= pcl + 1e-9
+              and cl >= pop - 1e-9 and body >= p_body
+              and body >= 0.5 * rng):
+            pattern = "bullish engulfing di dasar"
+        elif (p2cl < p2op and p2_rng > 0 and p2_body >= 0.6 * p2_rng
+              and p_rng > 0 and p_body <= 0.3 * p_rng and pl <= clow + 1e-9
+              and cl > op and cl > (p2op + p2cl) / 2):
+            pattern = "morning star di dasar"
+    if pattern:
+        where = "pucuk" if d > 0 else "dasar"
+        return False, (f"candle reversal {pattern} — entry {side} "
+                       f"ditahan, jangan open di {where}"), pattern
+    return True, "tidak ada candle reversal melawan arah", None
+
 def layer_allowed(pos, price, ind_dir, ind_score, trend, now_ts,
                   margin_free_ok):
     """Layer gate for one position. Returns (ok, reason) with
@@ -967,7 +1054,7 @@ def make_position(side, entry, atr5, vote_score, opened_ts, v2=None, payoff=None
             "entry_id": f"{int(opened_ts)}-{side}"}
     if not payoff and not v2:
         pos.update({"strategy": "always-open-voting16",
-                    "alasan": f"ALWAYS-OPEN Junes 23 Des 21:14: flat langsung open arah voting16 (tren {TREND_TF} ikut vote), tanpa gate selective/anti-chase/cooldown/stabil; SL2xATR5 TP0,75xATR5 lock lambat +0,25 setelah 0,40 layer maks1/10mnt"})
+                    "alasan": f"ALWAYS-OPEN Junes 23 Des 21:14: flat langsung open arah voting16 (tren {TREND_TF} ikut vote), tanpa gate selective/anti-chase/cooldown/stabil, hanya ditahan candle reversal di pucuk/dasar 15m; SL2xATR5 TP0,75xATR5 lock lambat +0,25 setelah 0,40 layer maks1/10mnt"})
     if payoff:
         pos.update({"strategy": "payoff-21des",
                     "alasan": f"metode 21 Des M15 {payoff['regime']} SL2xATR5 TP2R BE+1R"})
@@ -1262,7 +1349,8 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
             cs[:i+1], sig, _vs, trend, st=st, now_ts=bar_end,
             atr5=atr5_of([c for c in m5 if c[0] <= t], a[i]),
             update=(sig != "none" and next_entry_due(st, bar_end) and i >= 60))
-        if (sig != "none" and _sel_ok and not EA_V2 and not PAYOFF21 and next_entry_due(st, bar_end)
+        _rev_ok, _rev_why, _rev_pat = reversal_candle_gate(cs[:i+1], sig)
+        if (sig != "none" and _sel_ok and _rev_ok and not EA_V2 and not PAYOFF21 and next_entry_due(st, bar_end)
                 and not all_positions(st)
                 and pending_next_entries(st) == 0
                 and not bypass_due_positions(st, bar_end)
@@ -1390,10 +1478,15 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                         "vote": ind_score, "trend": _live_trend, "dir": ind_dir}
     if SELECTIVE_ENTRY and not EA_V2 and not PAYOFF21 and not all_positions(st) and not _sel_ok:
         events.append(f"selective entry ditahan: {_sel_why}")
+    _rev_ok, _rev_why, _rev_pat = reversal_candle_gate(live_cs, ind_dir)
+    st["_reversal"] = {"ok": _rev_ok, "reason": _rev_why,
+                       "pattern": _rev_pat, "dir": ind_dir}
+    if not EA_V2 and not PAYOFF21 and not all_positions(st) and not _rev_ok:
+        events.append(f"entry ditahan: {_rev_why}")
     entry_dir = (_pay["side"] if PAYOFF21 and _pay else
                  _v2["side"] if _v2 and "side" in _v2 and _v2_stable
                  else None if EA_V2 or PAYOFF21 else ind_dir)
-    while (next_entry_due(st, now_ts) and _sel_ok and _opened_now < _margin_cap
+    while (next_entry_due(st, now_ts) and _sel_ok and _rev_ok and _opened_now < _margin_cap
            and entry_dir in ("long", "short") and bot_enabled()
            and pair_enabled() and fresh and margin_ok(price)
            and a_live[-1] > 0 and SOURCE.startswith("Exness")
@@ -1492,6 +1585,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                         {"sl": W75_SL_ATR5, "tp": W75_TP_ATR5, "be_trig": W75_BE_TRIG_ATR5, "lock": W75_LOCK_ATR5}),
         "strategy": "payoff-21des" if PAYOFF21 else "ea-pintar-v3" if EA_V2 else "always-open-voting16",
         "selective": st.get("_selective"),
+        "reversal_gate": st.get("_reversal"),
         "v2": ({"score": _pay["score"], "side": _pay["side"], "regime": _pay["regime"]}
                if PAYOFF21 and _pay else
                {"score": _v2["score"], "side": _v2["side"], **_v2["detail"]}
@@ -1502,7 +1596,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                             if PAYOFF21 else
                             "EA Pintar v3 HTF: 1 posisi, selalu open saat flat, arah 60% M30/H1/H4 + 40% timing M5; tanpa layer/paralel/bypass"
                             if EA_V2 else
-                            f"ALWAYS-OPEN Junes 23 Des 21:14: emas lot 0,10, flat langsung open arah voting16 (tren {TREND_TF} ikut vote), tanpa gate selective/anti-chase/cooldown/stabil; SL2/TP0,75 ATR5, lock+0,25 setelah 0,40, time-exit 10 jam"),
+                            f"ALWAYS-OPEN Junes 23 Des 21:14: emas lot 0,10, flat langsung open arah voting16 (tren {TREND_TF} ikut vote), tanpa gate selective/anti-chase/cooldown/stabil, hanya ditahan candle reversal di pucuk/dasar 15m; SL2/TP0,75 ATR5, lock+0,25 setelah 0,40, time-exit 10 jam"),
         "layer_rule": f"layer maks 1 leg lot 0,05 sesudah floating >=10 menit; jalur profit vote>=4 + tren {TREND_TF} searah, jalur stuck tetap layer",
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})
@@ -1522,7 +1616,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
       ("arah",(f"Arah metode 21 Des M15: {(_pay['side']).upper()} regime {_pay['regime']} slope {_pay['score']}" if PAYOFF21 and _pay else f"Arah EA Pintar v3 HTF: {(_v2['side']).upper()} skor {_v2['score']:.2f} (HTF {_v2['detail'].get('htf_score')} M30 {_v2['detail'].get('htf',{}).get('m30')} H1 {_v2['detail'].get('htf',{}).get('h1')} H4 {_v2['detail'].get('htf',{}).get('h4')}, timing M5 {_v2['detail'].get('timing_m5')}, searah {_v2['detail'].get('stable')})"
                if EA_V2 and _v2 and "score" in _v2 else
                f"Arah dianalisis dulu: {ind_dir.upper()} dari voting {ind.get('score',0):+d}/{ind.get('total',0)} indikator"),True),
-      ("indikator",f"Always-open: voting {ind.get('score',0):+d}/{ind.get('total',0)}, tren {TREND_TF} {sn['trend']} ikut vote — tanpa gate selective/anti-chase/cooldown",True),
+      ("indikator",f"Always-open: voting {ind.get('score',0):+d}/{ind.get('total',0)}, tren {TREND_TF} {sn['trend']} ikut vote — tanpa gate selective/anti-chase/cooldown; hanya candle reversal di pucuk/dasar yang menahan entry",True),
       ("sltp",(f"Metode 21 Des payoff {SYMBOL} lot {lot_setting():.2f}: SL 2xATR5, TP 2R, BE-lock setelah +1R, time-exit 10 jam (payoff backtest BTC avg win 2,93x avg loss, wr 27%)" if PAYOFF21 else f"EA Pintar v3 HTF {SYMBOL} lot {lot_setting():.2f}: arah M30/H1/H4, SL 3,5×ATR5 + TP adaptif rezim + kunci +0,1125×ATR5 setelah gerak 0,15×ATR5 + trailing + invalidasi HTF berbalik -0,35 (≥30 mnt) + time-exit 120 mnt (risiko ekor: 1 SL penuh menghapus banyak win kecil)"
                if EA_V2 else
                f"Winrate-75 {SYMBOL}: SL {W75_SL_ATR5:g}×ATR5 + TP {W75_TP_ATR5:g}×ATR5 + kunci profit +{W75_LOCK_ATR5:g}×ATR5 setelah gerak {W75_BE_TRIG_ATR5:g}×ATR5 + time-exit 10 jam (risiko ekor: 1 SL penuh menghapus banyak win kecil)"),True),
@@ -1535,6 +1629,9 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                   + (f" — butuh ±Rp{_m_need:,.0f} > free margin Rp{_m_free:,.0f}; entry ditahan sampai margin bebas"
                      if _m_need is not None and _m_free is not None
                      else " — data margin basi/tidak tersedia; entry ditahan")),_m_ok),
+      ("reversal",((sn.get("reversal_gate") or {}).get("reason")
+                    or "Tidak ada candle reversal melawan arah"),
+       bool(all_positions(st)) or (sn.get("reversal_gate") or {}).get("ok", True)),
       ("posisi",("%d posisi terbuka — tunggu tutup (SL/TP/lock/time-exit), lalu langsung open lagi"
                  % len(all_positions(st))) if all_positions(st) else "Flat — langsung open posisi arah voting",True),
       ("layer",f"Layer maks {LAYER_MAX} leg setengah lot sesudah floating >=10 menit — sekarang {sn['layers']} layer terbuka",True),
@@ -1545,7 +1642,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
     sn["main_reason"]=(f"{len(all_positions(st))} posisi terbuka — entry baru hanya saat flat" if all_positions(st)
                        else next((l for k,l,o in reasons if not o),
                                  "Flat + START — always-open, posisi dibuka arah voting"))
-    st.pop("_indicators", None); st.pop("_selective", None)
+    st.pop("_indicators", None); st.pop("_selective", None); st.pop("_reversal", None)
     if len(st.get("trades", [])) > 500:
         st["trades"] = st["trades"][-500:]
     return events, floating
