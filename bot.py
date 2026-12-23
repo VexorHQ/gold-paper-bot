@@ -45,11 +45,13 @@ SYMBOL = os.environ.get("BOT_SYMBOL", "XAUUSDm")
 PAIR_CFG = {
     "XAUUSDm": {"contract": 100.0, "state": "state.json",
                 "market": "market.json", "spread": 0.30, "label": "EMAS",
-                # Exact 21 Dec 2026 23:39 WIB method (commit
-                # b808d41f), restored 22 Dec 2026 on Junes order.
-                # New entries only; open position keeps stored levels.
+                # 21 Dec 2026 23:39 WIB method (commit b808d41f),
+                # restored 22 Dec 2026 on Junes order; profit lock
+                # slowed 23 Dec 2026 on Junes order ("Jangan terlalu
+                # cepat pasang sl plus" -> "Terapkan lock lambat"):
+                # trigger 0.15 -> 0.40, lock +0.08 -> +0.25 ATR5.
                 "sl_atr5": 2.0, "tp_atr5": 0.75,
-                "be_trig_atr5": 0.15, "lock_atr5": 0.08},
+                "be_trig_atr5": 0.40, "lock_atr5": 0.25},
     "BTCUSDm": {"contract": 1.0, "state": "state_btc.json",
                 "market": "market_btc.json", "spread": 6.4, "label": "BITCOIN",
                 # BTC candidate applied 19 Dec 2026 on Junes ACC
@@ -80,7 +82,8 @@ PROFIT_CAP_PCT = None     # no 20-50% (or any %) profit cap / profit halt
 SL_COOLDOWN_SEC = 0  # always-open: no waiting after SL
 TIME_EXIT_SEC = 10*60*60  # winrate-75 config: 10h time-exit (backtest TE600m)
 # Exact 21 Dec 2026 23:39 WIB distances in ATR(5m) units:
-# gold SL2/TP0.75/trig0.15/lock0.08; BTC SL1.75/TP0.75/trig0.35/lock0.15.
+# gold SL2/TP0.75/trig0.40/lock0.25 (lock lambat, Junes 23 Dec 2026);
+# BTC SL1.75/TP0.75/trig0.35/lock0.15.
 # Fixed profit lock (no trailing); new entries only.
 W75_SL_ATR5 = CFG["sl_atr5"]
 W75_TP_ATR5 = CFG["tp_atr5"]
@@ -859,7 +862,7 @@ def make_position(side, entry, atr5, vote_score, opened_ts, v2=None, payoff=None
             "entry_id": f"{int(opened_ts)}-{side}"}
     if not payoff and not v2:
         pos.update({"strategy": "voting-21des-2339",
-                    "alasan": "metode 21 Des 23:39 voting16 SL2xATR5 TP0,75xATR5 lock+0,08 setelah 0,15 layer maks1/10mnt"})
+                    "alasan": "metode 21 Des 23:39 voting16 SL2xATR5 TP0,75xATR5 lock lambat +0,25 setelah 0,40 (Junes 23 Des) layer maks1/10mnt"})
     if payoff:
         pos.update({"strategy": "payoff-21des",
                     "alasan": f"metode 21 Des M15 {payoff['regime']} SL2xATR5 TP2R BE+1R"})
@@ -1354,7 +1357,7 @@ def process(st, cs, price, now_ts, m5=(), forming=None, forming_m5=None,
                             if PAYOFF21 else
                             "EA Pintar v3 HTF: 1 posisi, selalu open saat flat, arah 60% M30/H1/H4 + 40% timing M5; tanpa layer/paralel/bypass"
                             if EA_V2 else
-                            "metode 21 Des 23:39: emas lot dasar 0,10, voting16, selalu open saat flat, SL2/TP0,75 ATR5, lock+0,08 setelah gerak 0,15, time-exit 10 jam"),
+                            "metode 21 Des 23:39 + lock lambat Junes 23 Des: emas lot dasar 0,10, voting16, selalu open saat flat, SL2/TP0,75 ATR5, lock+0,25 setelah gerak 0,40, time-exit 10 jam"),
         "layer_rule": "layer maks 1 leg lot 0,05 sesudah floating >=10 menit (profit: lock+gerak>=0,4ATR5+vote>=4+tren M5; stuck: SL dasar)",
     }
     sn=st["snapshot"]; tr=sn["trend"]; ind=sn.get("indicators",{})

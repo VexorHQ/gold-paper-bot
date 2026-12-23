@@ -82,11 +82,11 @@ class AdapterLegs(unittest.TestCase):
 
 class Method2339SLTP(unittest.TestCase):
     def test_config(self):
-        # Exact 21 Dec 2026 23:39 WIB (commit b808d41f)
+        # 21 Dec 2026 23:39 WIB method + slow lock Junes 23 Dec 2026
         assert bot.PAIR_CFG["XAUUSDm"]["sl_atr5"] == 2.0
         assert bot.PAIR_CFG["XAUUSDm"]["tp_atr5"] == 0.75
-        assert bot.PAIR_CFG["XAUUSDm"]["be_trig_atr5"] == 0.15
-        assert bot.PAIR_CFG["XAUUSDm"]["lock_atr5"] == 0.08
+        assert bot.PAIR_CFG["XAUUSDm"]["be_trig_atr5"] == 0.40
+        assert bot.PAIR_CFG["XAUUSDm"]["lock_atr5"] == 0.25
         assert bot.PAIR_CFG["BTCUSDm"]["sl_atr5"] == 1.75
         assert bot.PAIR_CFG["BTCUSDm"]["tp_atr5"] == 0.75
         assert bot.PAIR_CFG["BTCUSDm"]["be_trig_atr5"] == 0.35
@@ -96,8 +96,8 @@ class Method2339SLTP(unittest.TestCase):
         pos = bot.make_position("long", 3600.0, 4.0, 8, 1700000000)
         assert pos["strategy"] == "voting-21des-2339"
         assert pos["sl"] == 3592.0 and pos["tp"] == 3603.0
-        assert abs(pos["be_trig_px"] - 3600.6) < 1e-9
-        assert abs(pos["lock_px"] - 3600.32) < 1e-9
+        assert abs(pos["be_trig_px"] - 3601.6) < 1e-9
+        assert abs(pos["lock_px"] - 3601.0) < 1e-9
 
 if __name__ == "__main__":
     unittest.main()
